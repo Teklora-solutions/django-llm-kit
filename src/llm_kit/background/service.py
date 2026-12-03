@@ -8,6 +8,7 @@ watch it (a snapshot of where it is, then its events live) or cancel it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import secrets
 from collections.abc import AsyncIterator
@@ -18,6 +19,7 @@ from asgiref.sync import sync_to_async
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from llm_kit.core.observability.context import context as observability_context
 from llm_kit.models import BackgroundRun, Thread
 from llm_kit.models.runs import ACTIVE, FINISHED, MEDIA, WAITING
 from llm_kit.runtime import access, runs
@@ -89,6 +91,7 @@ def start(
     queue: bool | None = None,
     links: dict[str, Any] | None = None,
     context: dict[str, Any] | None = None,
+    behind_interrupt: bool = False,
 ) -> BackgroundRun:
     """Start a run of ``thread``'s graph in the background and return it at once.
 
@@ -101,6 +104,10 @@ def start(
     with ``queue=True`` (default ``LLM_KIT["RUN_QUEUE"]``) saved as ``waiting`` and started
     when the runs before it have finished, in order. A ``resume`` never waits: it answers the
     interrupt the thread is stopped at, and a queue doesn't move past an unanswered interrupt.
+
+    ``behind_interrupt``: with ``queue``, a thread stopped at an interrupt counts as busy too, so
+    this run waits until a person has answered (and that run has finished) instead of starting
+    over the question. Wakes use it for their standing threads.
 
     ``context``: facts only the server knows, for the run hooks (``run.context`` in the worker): a
     small JSON object, saved with the run. No transport sets it from a request.
@@ -137,7 +144,7 @@ def start(
         **(links or {}),
     }
     busy = active_run(thread)
-    if queue and (busy is not None or waiting_runs(thread).exists()):
+    if queue and (busy is not None or waiting_runs(thread).exists() or (behind_interrupt and _at_interrupt(thread))):
         return _enqueue(fields)
     if busy is not None:
         raise RunBusy(busy)
@@ -358,13 +365,17 @@ async def _run_graph(run: BackgroundRun) -> tuple[str, Any, str]:
     setup = await sync_to_async(runs.prepare)(
         run.thread, run.payload, owner=owner, background=True, config=config, context=run.context
     )
-    async for event in runs.astream_run(graph, setup.input, setup.config, setup.contexts):
-        if event["event"] == "end":
-            result = event["data"]
-            status = "interrupted" if result.get("interrupts") else "done"
-        elif event["event"] == "error":
-            status, error = "error", str(event["data"].get("message", ""))[:500]
-        await log.send(run.run_id, event)
+    # A run a wake started: its calls and run are tagged with the wake (monitoring: wake=, by="wake").
+    wake = (run.context or {}).get("wake")
+    tagged = observability_context(tags={"wake": str(wake)}) if wake else contextlib.nullcontext()
+    with tagged:
+        async for event in runs.astream_run(graph, setup.input, setup.config, setup.contexts):
+            if event["event"] == "end":
+                result = event["data"]
+                status = "interrupted" if result.get("interrupts") else "done"
+            elif event["event"] == "error":
+                status, error = "error", str(event["data"].get("message", ""))[:500]
+            await log.send(run.run_id, event)
     return status, result, error
 
 

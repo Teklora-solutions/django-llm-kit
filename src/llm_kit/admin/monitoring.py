@@ -54,6 +54,7 @@ class MonitoringDashboardAdmin(admin.ModelAdmin):
             "chart": daily_columns(spend["points"], chart_days, end=timezone.localdate()),
             "by_touchpoint": monitoring.breakdown("touchpoint", period=period, limit=15)["rows"],
             "by_model": monitoring.breakdown("model", period=period, limit=15)["rows"],
+            "by_wake": _by_wake(period),
             "errors": monitoring.errors(period=period)["by_class"],
             "providers": monitoring.provider_health(period="15m")["providers"],
             "health": report(),
@@ -83,3 +84,11 @@ class AlertEventAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+
+def _by_wake(period: str) -> list[dict]:
+    """Spend by the wake that started the run; empty (no card) when nothing was woken."""
+    from llm_kit import monitoring
+
+    rows = monitoring.breakdown("wake", period=period, limit=15)["rows"]
+    return rows if any(r["key"] for r in rows) else []

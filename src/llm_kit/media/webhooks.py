@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import json
 import logging
 import threading
@@ -61,12 +60,13 @@ from django.views.decorators.http import require_POST
 
 from llm_kit import conf
 from llm_kit.core.catalogue.fields import normalise_provider
-from llm_kit.core.graphs import import_target
 from llm_kit.core.touchpoints.env import provider_of
+from llm_kit.runtime.webhooks import TOLERANCE, header, value_at, verify_hmac, verify_standard  # noqa: F401
+from llm_kit.runtime.webhooks import VERIFIERS as SHARED_VERIFIERS
+from llm_kit.runtime.webhooks import verified as _verified
 
 logger = logging.getLogger("llm_kit")
 
-TOLERANCE = 300  # seconds a signed timestamp may be off
 DEFAULTS: dict[str, dict[str, Any]] = {
     "replicate": {"verify": "standard", "id": "id"},
     "openai": {"verify": "standard", "id": "data.id"},
@@ -110,44 +110,9 @@ def expected(ref: str, backend: Any = None) -> bool:
     return bool(conf.get("MEDIA_WEBHOOK_URL")) and not _cannot_send(config, backend)
 
 
-# ------------------------------------------------------------------ checks
+# ------------------------------------------------------------------ checks (shared: llm_kit.runtime.webhooks)
 
-
-def _header(request, name: str) -> str:
-    return request.headers.get(name) or ""
-
-
-def verify_standard(request, config: dict[str, Any]) -> bool:
-    """Standard Webhooks (standardwebhooks.com): HMAC-SHA256 of ``id.timestamp.body``."""
-    secret = str(config.get("secret") or "")
-    msg_id = _header(request, "webhook-id") or _header(request, "svix-id")
-    stamp = _header(request, "webhook-timestamp") or _header(request, "svix-timestamp")
-    signatures = _header(request, "webhook-signature") or _header(request, "svix-signature")
-    if not (secret and msg_id and stamp and signatures):
-        return False
-    try:
-        if abs(time.time() - int(stamp)) > TOLERANCE:
-            return False
-        key = base64.b64decode(secret.removeprefix("whsec_"))
-    except ValueError:
-        return False
-    signed = f"{msg_id}.{stamp}.".encode() + request.body
-    expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
-    for part in signatures.split():
-        version, _, signature = part.partition(",")
-        if version == "v1" and hmac.compare_digest(signature, expected):
-            return True
-    return False
-
-
-def verify_hmac(request, config: dict[str, Any]) -> bool:
-    """An HMAC-SHA256 of the body in one header, hex or base64 (``sha256=`` prefix allowed)."""
-    secret, header = str(config.get("secret") or ""), str(config.get("header") or "")
-    given = _header(request, header).strip().removeprefix("sha256=") if header else ""
-    if not secret or not given:
-        return False
-    digest = hmac.new(secret.encode(), request.body, hashlib.sha256).digest()
-    return hmac.compare_digest(given, digest.hex()) or hmac.compare_digest(given, base64.b64encode(digest).decode())
+_header = header
 
 
 KEYS_FOR = 86400  # fal: cache its keys for at most 24 hours
@@ -235,24 +200,15 @@ def verify_fal(request, config: dict[str, Any]) -> bool:
     return newer != keys and signed_by(newer)
 
 
-VERIFIERS = {"standard": verify_standard, "hmac": verify_hmac, "fal": verify_fal}
+VERIFIERS = {**SHARED_VERIFIERS, "fal": verify_fal}
 
 
 def verified(request, config: dict[str, Any]) -> bool:
-    how = config.get("verify") or "standard"
-    check = VERIFIERS.get(how) if isinstance(how, str) else how
-    if check is None:
-        check = import_target(how)
-    return bool(check(request, config))
+    return _verified(request, config, VERIFIERS)
 
 
 def job_id_in(body: Any, path: str) -> str | None:
-    value = body
-    for part in path.split("."):
-        if not isinstance(value, dict):
-            return None
-        value = value.get(part)
-    return str(value) if value not in (None, "") else None
+    return value_at(body, path)
 
 
 # ------------------------------------------------------------------ the view

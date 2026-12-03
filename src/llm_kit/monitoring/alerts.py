@@ -62,6 +62,8 @@ def evaluate(rule: AlertRule) -> tuple[bool, str, Any]:
         return bool(down), f"Provider circuit open: {msg}" if down else "all circuits closed", sorted(down)
     if rule.kind == "catalogue_change":
         return _catalogue_change(rule)
+    if rule.kind == "wake_paused":
+        return _wake_paused(rule)
     raise ValueError(f"Unknown alert kind {rule.kind!r}")
 
 
@@ -92,6 +94,18 @@ def _catalogue_change(rule: AlertRule):
             detail = f" {c.field}: {c.old} → {c.new}" if c.field else ""
             hits.append(f"{ref} {c.kind}{detail} (used by {', '.join(sorted(used[ref]))})")
     return bool(hits), "Catalogue changes affecting touchpoints: " + "; ".join(hits) if hits else "none", hits
+
+
+def _wake_paused(rule: AlertRule):
+    from llm_kit.models import WakeState
+
+    since = rule.last_checked_at or timezone.now() - timedelta(minutes=rule.window_minutes)
+    wanted = (rule.filters or {}).get("wake")
+    paused = WakeState.objects.filter(enabled=False, paused_by="failures", paused_at__gt=since)
+    if wanted:
+        paused = paused.filter(wake=wanted)
+    hits = [f"{s.wake}: {s.paused_reason}" for s in paused.order_by("paused_at")]
+    return bool(hits), "Wakes paused: " + "; ".join(hits) if hits else "none", [s.wake for s in paused]
 
 
 def _deliver(rule: AlertRule, event: AlertEvent) -> dict[str, str]:

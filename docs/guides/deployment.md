@@ -22,6 +22,7 @@ The [circuit breaker](monitoring.md#circuit-breaker), [rate limit](touchpoints.m
 |---|---|---|---|
 | catalogue sync | few hours | `llm_kit_sync_catalogue` | `llm_kit.sync_catalogue` |
 | alert checks | few minutes | `llm_kit_check_alerts` | `llm_kit.check_alerts` |
+| [wake](wakes.md) ticker (schedules, polls) | every minute | `llm_kit_wake` | `llm_kit.wake_tick` |
 | retention | daily | `llm_kit_prune` | — |
 | health | as you like | `llm_kit_status` (exit 1 when unhealthy) | — |
 

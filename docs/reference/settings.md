@@ -35,6 +35,12 @@ LLM_KIT = {
 | `RUN_EVENT_LOG_TTL` | `300` | seconds a run's events are kept after its last one |
 | `RUN_QUEUE` | `False` | background runs on a busy thread [wait their turn](../guides/streaming.md#queued-follow-ups) instead of being refused; per call `"queue"` |
 | `RUN_LOST_AFTER` | `60` | seconds without a heartbeat before a running background run is marked `lost` |
+| `WAKE_MAX_DEPTH` | `3` | how many woken runs may [wake another](../guides/wakes.md#chaining-agents) in a row before the chain is stopped |
+| `WAKE_PAUSE_AFTER` | `5` | failures in a row after which a wake is [paused](../guides/wakes.md#keeping-it-in-check) and `wake_paused` fires; `0`: never |
+| `WAKE_TICK_EVERY` | `60` | seconds between [ticker](../guides/wakes.md#schedules-and-the-ticker) runs you schedule; `llm_kit_status` complains after three times that without a tick |
+| `WAKE_LATE_AFTER` | `300` | seconds after which a schedule slot counts as missed (`catch_up="none"`) |
+| `WAKE_WEBHOOKS` | `{}` | how requests to [`llm/wakes/<slug>/`](../guides/wakes.md#webhooks) are checked: `{slug: {"verify": "standard" \| "hmac" \| "pkg.mod:fn", "secret", "header", "id"}}` |
+| `WAKE_WEBHOOK_MAX_BYTES` | `65536` | larger wake webhook bodies get 413 |
 
 ## Access
 

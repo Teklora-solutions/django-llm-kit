@@ -4,6 +4,34 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Wakes: agents that start work on their own ([guide](docs/guides/wakes.md)). `wakes.wake(name, agent=, when=, task=)` declares *when this happens, give this agent this task*, and the run starts as a background run.
+  - **Sources:**
+    - Schedules: `every("15m")`, `cron("0 9 * * mon-fri", tz=)` (needs the new `cron` extra, `croniter`) and `at(datetime)`.
+    - Models and signals: `on_save(Model)`, `on_delete(Model)` and `on_signal(signal)`. They fire after the commit and never break the save.
+    - `on_webhook(slug)`: signed requests to `POST llm/wakes/<slug>/`, checked as `WAKE_WEBHOOKS` says (Standard Webhooks, HMAC or your own function). Redeliveries are dropped.
+    - `after("agent")` / `after(wake=)` chain agents and pass the previous run's answer on.
+    - Triggers of your own: `fire(name, data, key=)` / `afire`, a `Source` subclass that pushes events, or a `PollSource` subclass the ticker asks for new items.
+  - **The ticker** fires schedules and polls: `manage.py llm_kit_wake [--loop 60]`, the Celery task `llm_kit.wake_tick` or `llm_kit.wakes.tasks.run_wake_tick`. Run it every minute. Any number may run at once and each slot fires once. A new wake never fires a backlog, and `catch_up` (`latest`, `none`, `all`) says what happens to the slots missed while it was down.
+  - **How it runs:**
+    - In one standing thread per wake and user (the agent keeps its history), a new thread each time, or one per key you choose.
+    - When the thread is busy or waiting for a person's answer, the event queues behind it or is skipped. It never starts over an unanswered question.
+    - Each wake sets who the run acts as and its tenant. `for_each` starts one run per user or tenant.
+  - **Limits:** a daily `budget` in USD per wake and a `limit` of runs per window. Chains of wakes stop at `WAKE_MAX_DEPTH`. After `WAKE_PAUSE_AFTER` failures in a row (events that fail, runs that end in error or lost) a wake is paused: the `wake_paused` signal, a `wake_paused` alert kind, and an issue in `llm_kit_status`.
+  - **Records and admin** (migration 0023):
+    - `WakeLog` keeps every event: what it started, or why nothing started.
+    - `WakeState` keeps each wake's on/off state, next slot, last outcome and failures. In the admin you can fire a wake now, pause or resume it, and override its schedule without a deploy.
+    - Runs carry `context["wake"]`, `["wake_event"]` and `["wake_depth"]`. `llm_kit_agents` lists each agent's wakes, and `llm_kit_prune` deletes old events.
+  - **Checks:** a wake whose agent or graph doesn't exist stops start-up. `llm_kit.W006` warns when wakes run on the `"thread"` executor, `llm_kit.E004` reports a webhook slug that can't be checked, and `llm_kit.W007` reports a `WAKE_WEBHOOKS` entry no wake uses.
+- `agent(..., wakes=[wakes.Wake(when, task, ...)])`: declare an agent's wakes with it. Wakes dropped from the list are removed when it is declared again.
+- Monitoring by wake: woken runs tag their calls and runs `{"wake": name}`, and every monitoring query (and the JSON API) takes `wake=` as a filter, `by="wake"` / `group_by="wake"`. The admin dashboard has a *By wake* table.
+- `background.start(..., behind_interrupt=True)` and `agents.start(..., behind_interrupt=True)`: with `queue`, a thread stopped at an interrupt counts as busy, so the run waits for the answer.
+
+### Changed
+
+- The Standard Webhooks and HMAC checks moved from `llm_kit.media.webhooks` to `llm_kit.runtime.webhooks`, shared by media jobs and wakes. The old names still import.
+
 ## [0.3.0] - 2026-11-17
 
 ### Added

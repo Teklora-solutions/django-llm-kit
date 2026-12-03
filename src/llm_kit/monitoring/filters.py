@@ -11,7 +11,15 @@ from django.utils.dateparse import parse_datetime
 
 _PERIOD = re.compile(r"^(\d+)\s*([mhdw])$")
 _UNITS = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
-FILTER_FIELDS = ("touchpoint", "model", "provider", "user", "tenant", "graph", "agent", "status", "chosen_by")
+FILTER_FIELDS = ("touchpoint", "model", "provider", "user", "tenant", "graph", "agent", "status", "chosen_by", "wake")
+# Keys kept in a record's tags rather than a column of their own. "wake": the wake that started
+# the run (llm_kit.wakes), tagged on every call and run it made.
+TAG_KEYS = {"wake": "tags__wake"}
+
+
+def column(key: str) -> str:
+    """The lookup for a filter or breakdown key (a column, or a key in ``tags``)."""
+    return TAG_KEYS.get(key, key)
 
 
 def parse_period(value: str | timedelta | None) -> timedelta:
@@ -57,12 +65,15 @@ class Window:
     def calls(self):
         from llm_kit.models import LLMCall
 
-        return LLMCall.objects.filter(started_at__gte=self.since, started_at__lt=self.until, **self.filters)
+        lookups = {column(k): v for k, v in self.filters.items()}
+        return LLMCall.objects.filter(started_at__gte=self.since, started_at__lt=self.until, **lookups)
 
     def runs(self):
         from llm_kit.models import LLMRun
 
-        allowed = {k: v for k, v in self.filters.items() if k in ("user", "tenant", "graph", "agent", "status")}
+        allowed = {
+            column(k): v for k, v in self.filters.items() if k in ("user", "tenant", "graph", "agent", "status", "wake")
+        }
         qs = LLMRun.objects.filter(started_at__gte=self.since, started_at__lt=self.until, **allowed)
         # Requests, not their subagents' runs (already inside them), unless asking about one agent.
         return qs if "agent" in allowed else qs.filter(parent_run_id__isnull=True)

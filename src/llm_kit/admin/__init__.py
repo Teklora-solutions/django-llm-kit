@@ -13,4 +13,5 @@ from llm_kit.admin import (  # noqa: F401
     threads,
     tools,
     touchpoints,
+    wakes,
 )

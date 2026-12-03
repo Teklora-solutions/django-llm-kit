@@ -97,6 +97,12 @@
       {% for r in by_model %}<tr><td>{{ r.key|default:"(unknown)" }}</td><td class="num">{{ r.calls|num }}</td><td class="num">{{ r.error_rate|pct }}</td><td class="num">${{ r.cost|floatformat:4 }}</td><td class="num">{{ r.latency_ms.p95|default:"—" }}</td></tr>{% endfor %}
       </tbody></table>{% else %}<div class="lk-empty">No calls.</div>{% endif %}
     </div>
+    {% if by_wake %}<div>
+      <h2>By wake</h2>
+      <table><thead><tr><th>Wake</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">Spend</th><th class="num">p95 ms</th></tr></thead><tbody>
+      {% for r in by_wake %}<tr><td>{% if r.key %}<a href="../wakestate/?q={{ r.key|urlencode }}">{{ r.key }}</a>{% else %}(not woken){% endif %}</td><td class="num">{{ r.calls|num }}</td><td class="num">{{ r.error_rate|pct }}</td><td class="num">${{ r.cost|floatformat:4 }}</td><td class="num">{{ r.latency_ms.p95|default:"—" }}</td></tr>{% endfor %}
+      </tbody></table>
+    </div>{% endif %}
     <div>
       <h2>Providers (last 15 min)</h2>
       {% if providers %}<table><thead><tr><th>Provider</th><th>Circuit</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">p95 ms</th></tr></thead><tbody>

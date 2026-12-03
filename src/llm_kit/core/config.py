@@ -136,6 +136,22 @@ DEFAULTS: dict[str, Any] = {
     "RUN_EVENT_LOG_SIZE": 2000,
     "RUN_EVENT_LOG_TTL": 300,
     "RUN_LOST_AFTER": 60,
+    # Wakes (llm_kit.wakes): how many woken runs may wake another in a row before the chain is
+    # stopped (wakes that wake each other: after(...) loops).
+    "WAKE_MAX_DEPTH": 3,
+    # After how many failures in a row (runs that end in error or lost, events that fail) a wake
+    # is paused, and the wake_paused alert fires; 0: never.
+    "WAKE_PAUSE_AFTER": 5,
+    # How often the ticker (manage.py llm_kit_wake, the llm_kit.wake_tick task) is expected to run,
+    # in seconds; llm_kit_status reports wakes as stuck after three times that without a tick.
+    "WAKE_TICK_EVERY": 60,
+    # A schedule slot this many seconds late counts as missed (catch_up="none").
+    "WAKE_LATE_AFTER": 300,
+    # Webhooks that wake agents (POST llm/wakes/<slug>/): {"billing-inbox": {"verify": "standard",
+    # "secret": "whsec_..."}}; verify: "standard", "hmac" (with "header") or "pkg.mod:fn(request, config)".
+    # "id": where the event's key is in the JSON body (dotted); bodies over the max size get 413.
+    "WAKE_WEBHOOKS": {},
+    "WAKE_WEBHOOK_MAX_BYTES": 65_536,
     # Generated media (tp.image(), video(), speak(), transcribe(), ocr(), generate()): the backend
     # ("auto"/"litellm", or "pkg.mod:factory"), how often a long job (video) is checked and how
     # long a call waits for one, where save() puts files (a STORAGES alias and a path prefix), the

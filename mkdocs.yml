@@ -66,6 +66,7 @@ nav:
       - Touchpoints: guides/touchpoints.md
       - Generated media: guides/media.md
       - Agents and subagents: guides/agents.md
+      - Waking agents: guides/wakes.md
       - Model tools: guides/tools.md
       - Model catalogue: guides/catalogue.md
       - Observability: guides/observability.md

@@ -360,6 +360,7 @@ def start(
     model: str | None = None,
     queue: bool | None = None,
     context: dict | None = None,
+    behind_interrupt: bool = False,
 ):
     """Start agent ``name`` on ``task`` in the background and return the ``BackgroundRun`` at once.
 
@@ -388,7 +389,7 @@ def start(
     payload: dict[str, Any] = {"message": task}
     if model is not None:
         payload["model"] = model
-    return background.start(thread, payload, owner, queue=queue, context=context)
+    return background.start(thread, payload, owner, queue=queue, context=context, behind_interrupt=behind_interrupt)
 
 
 async def astart(name: str, task: str, **kwargs):

@@ -47,6 +47,13 @@ class LLMKitConfig(AppConfig):
         from llm_kit.core.agents.env import set_default_env as set_agent_env
 
         set_agent_env(DjangoAgentEnv())
+        # agent(..., wakes=[wakes.Wake(...)]): declared with the agent, every time it is declared.
+        from llm_kit.core.agents.spec import all_agents, on_register
+        from llm_kit.wakes.spec import declare_agent_wakes
+
+        on_register(declare_agent_wakes)
+        for declared_early in all_agents():  # agents imported before this point
+            declare_agent_wakes(declared_early)
         autodiscover_modules("agents")
 
         # Touchpoints declared next to graphs register when their module is imported.
@@ -58,3 +65,14 @@ class LLMKitConfig(AppConfig):
         from llm_kit.agents.registry import validate
 
         validate()
+
+        # Wakes: declared in agents.py or apps' wakes.py; their targets must exist.
+        autodiscover_modules("wakes")
+        from llm_kit.wakes.spec import check as check_wakes
+
+        if found := check_wakes():
+            from django.core.exceptions import ImproperlyConfigured
+
+            raise ImproperlyConfigured("Wake declarations have problems:\n- " + "\n- ".join(found))
+        from llm_kit.wakes import checks as wake_checks  # noqa: F401
+        from llm_kit.wakes import signals as wake_signals  # noqa: F401  (failures in a row pause a wake)
