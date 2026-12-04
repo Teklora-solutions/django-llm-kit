@@ -36,7 +36,7 @@ The names below are the supported public API. Anything else, in particular `llm_
 
 ## `llm_kit.media`
 
-`Media` (`Media.of(value)`, `read()`, `chunks()`, `save(storage=None, name=None)`, `to_json()`), `MediaResult`, `MediaKind`, `register_kind(kind)`, `get_kind(name)`, `all_kinds()`, `JobState` (`PENDING`, `RUNNING`, `DONE`, `FAILED`), `LiteLLMMedia`, `is_refusal(error)`, and the errors `ContentRefused`, `MediaJobFailed`, `MediaJobTimeout`, `NoMediaReturned`, `MediaTooLarge`, `UnsafeURL`. `llm_kit.media.signals.media_job_finished` (`run`, `status`, `result`, `error`): sent once when a [background media job](../guides/media.md#background-jobs) ends. `llm_kit.media.webhooks.receive` is the [webhook](../guides/media.md#webhooks) view. See [Generated media](../guides/media.md).
+`Media` (`Media.of(value)`, `read()`, `chunks()`, `save(storage=None, name=None)`, `to_json()`), `MediaResult`, `MediaKind`, `register_kind(kind)`, `get_kind(name)`, `all_kinds()`, `JobState` (`PENDING`, `RUNNING`, `DONE`, `FAILED`), `LiteLLMMedia`, `is_refusal(error)`, and the errors `ContentRefused`, `MediaJobFailed`, `MediaJobTimeout`, `NoMediaReturned`, `MediaTooLarge`, `UnsafeURL`. `llm_kit.media.signals.media_job_finished` (`run`, `status`, `result`, `error`): sent once when a [background media job](../guides/media.md#background-jobs) ends. `llm_kit.media.webhooks.receive` is the [webhook](../guides/media.md#webhooks) view; `llm_kit.core.media.webhooks.receive(provider, request)` does the same for any framework and returns the HTTP status. See [Generated media](../guides/media.md).
 
 ## `llm_kit.agents`
 

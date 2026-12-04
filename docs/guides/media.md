@@ -195,6 +195,8 @@ A media job has no thread. The rules for who may watch, list or cancel it are th
 
 Media given to a job (an image to animate) is kept with the run until it runs, up to 25 MB. Pass a URL for anything larger.
 
+Without Django, background jobs and webhooks run on the core `Background`: see [Without Django](without-django.md#media-in-the-background).
+
 ## Webhooks
 
 A job checks on its provider every `MEDIA_POLL_EVERY` seconds. That works with every provider and stays on. A provider that sends webhooks can say when a job changed instead:

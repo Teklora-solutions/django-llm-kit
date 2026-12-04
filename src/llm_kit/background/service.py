@@ -71,6 +71,16 @@ class DjangoRunStore:
     def for_thread(self, thread_id: str, statuses: tuple[str, ...]) -> list[BackgroundRun]:
         return list(BackgroundRun.objects.filter(thread_id=thread_id, status__in=statuses).order_by("created_at"))
 
+    def media_runs(self, job_id: str) -> list[str]:
+        from django.db.models import Q
+
+        from llm_kit.models.runs import ACTIVE
+
+        rows = BackgroundRun.objects.filter(
+            Q(result__job__provider_id=job_id) | Q(result__job__id=job_id), kind=MEDIA, status__in=ACTIVE
+        )
+        return [str(pk) for pk in rows.values_list("pk", flat=True)]
+
     def update(self, run_id: str, *, status_in: tuple[str, ...] | None = None, **changes: Any) -> bool:
         rows = BackgroundRun.objects.filter(pk=run_id)
         if status_in is not None:
@@ -91,7 +101,9 @@ def _owner(owner: Any = None, *, user=None, tenant: Any = None) -> access.Owner:
 class DjangoBackground(Background):
     def __init__(self) -> None:
         super().__init__(DjangoRunStore())
-        self.runners[MEDIA] = self._run_media
+        from llm_kit.background.subagents import DjangoSubagents
+
+        self.subagents = DjangoSubagents(self)
 
     def now(self):
         return timezone.now()
@@ -131,9 +143,10 @@ class DjangoBackground(Background):
         runs.build_config(thread, payload, owner=owner)  # budgets, the config's shape
 
     def run_fields(self, thread: Thread, owner: access.Owner) -> dict[str, Any]:
+        return {"thread": thread, "graph": thread.graph, **self.owner_fields(owner)}
+
+    def owner_fields(self, owner: access.Owner) -> dict[str, Any]:
         return {
-            "thread": thread,
-            "graph": thread.graph,
             "user": owner.user if owner.is_authenticated else None,
             "session_key": "" if owner.is_authenticated else owner.visitor_id,
             "tenant": owner.tenant_id,
@@ -150,10 +163,7 @@ class DjangoBackground(Background):
         meta = config.setdefault("metadata", {})
         if "llm_kit_agent" in meta:
             meta["llm_kit_agent_run"] = run.run_id
-        if run.agents:
-            from llm_kit.background.subagents import inherit_limits
-
-            inherit_limits(run, config)
+        self.subagents.inherit_limits(run, config)
         # The run hooks run here, in the process that runs it, from the saved payload and owner.
         return await sync_to_async(runs.prepare)(
             run.thread, run.payload, owner=owner, background=True, config=config, context=run.context
@@ -183,11 +193,6 @@ class DjangoBackground(Background):
                 if isinstance(response, Exception):
                     logger.error("%s receiver %r failed for run %s", name, receiver, run.run_id, exc_info=response)
 
-    def notified(self, run_id: str) -> None:
-        from llm_kit.media.jobs import wake_local
-
-        wake_local(run_id)
-
     async def _execute_in_context(self, run_id: str) -> None:
         """The run's database work gets a thread of its own: outside a request, asgiref would
         queue it behind every other piece of sync code in the process on one shared thread."""
@@ -200,17 +205,10 @@ class DjangoBackground(Background):
             finally:
                 await sync_to_async(connections.close_all)()  # that thread's connections
 
-    async def _run_media(self, run: BackgroundRun) -> tuple[str, Any, str]:
-        from llm_kit.background import log
-        from llm_kit.core.media.errors import MediaJobTimeout
+    async def media_result(self, run: BackgroundRun) -> dict[str, Any]:
         from llm_kit.media import jobs
 
-        try:
-            return "done", await jobs.run(run), ""
-        except MediaJobTimeout as exc:  # it may still finish at the provider: keep its id
-            error = str(exc)[:500]
-            await log.send(run.run_id, {"event": "error", "data": {"message": error}})
-            return "error", {"job": {"id": exc.job_id, "model": exc.model}}, error
+        return await jobs.run(run)
 
 
 engine = DjangoBackground()

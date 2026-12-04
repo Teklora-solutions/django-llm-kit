@@ -167,12 +167,6 @@ with tempfile.TemporaryDirectory() as root:
     except ValueError:
         pass
 
-tp = touchpoint("solo.video", default="ollama/llama3")
-try:
-    tp.start_video("a cat")
-    raise AssertionError("started background media without a framework")
-except ConfigError as e:
-    assert "background" in str(e)
 print("ok")
 """
     )
@@ -655,6 +649,133 @@ try:
     raise AssertionError("an unknown tool name ran")
 except ConfigError as e:
     assert "nope" in str(e)
+print("ok")
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
+def test_media_jobs_webhooks_and_background_subagents_without_django():
+    result = run_isolated(
+        BLOCK_DJANGO
+        + """
+import hashlib, hmac, json, tempfile, threading, time
+from types import SimpleNamespace
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+import llm_kit.core
+from llm_kit.core.agents import agent
+from llm_kit.core.agents.runner import run
+from llm_kit.core.background import Background, executors
+from llm_kit.core.background.engine import set_default_background
+from llm_kit.core.background.subagents import REPORT_PREFIX
+from llm_kit.core.media import DONE, RUNNING, JobState, Media, MediaResult, FileStorage, set_default_storage
+from llm_kit.core.media import webhooks
+from llm_kit.core.threads import Owner, Threads
+from llm_kit.core.touchpoints import touchpoint
+
+llm_kit.core.setup({
+    "RECORD_SINKS": [],
+    "CREDENTIALS": lambda provider: "sk-test",
+    "MEDIA_POLL_EVERY": 0,
+    "MEDIA_WEBHOOK_POLL_EVERY": 60,
+    "MEDIA_WEBHOOKS": {"acme": {"verify": "hmac", "header": "X-Signature", "secret": "s3cret", "id": "job"}},
+}, catalogue=False)
+root = tempfile.mkdtemp()
+set_default_storage(FileStorage(root))
+threads = Threads()
+bg = Background(threads=threads.store)
+set_default_background(bg)
+me, other = Owner(user="u1", tenant="t1"), Owner(user="u2", tenant="t1")
+
+# ---- A media job in the background, woken by the provider's webhook.
+finished = threading.Event()
+
+class Video:
+    def __init__(self, ref, params, keys):
+        pass
+    def submit(self, kind, request, **params):
+        return "job-1"
+    def poll(self, kind, job_id):
+        if finished.is_set():
+            return JobState(DONE, result=MediaResult(kind, media=[Media(data=b"mp4", mime_type="video/mp4")]))
+        return JobState(RUNNING, progress=0.5)
+
+tp = touchpoint("solo.video", default="acme/video-1", media_backend=Video)
+job = tp.start_video("a cat", owner=me)
+assert job.kind == "media" and job.thread_id is None, job
+deadline = time.time() + 10
+while not ((bg.store.get(job.run_id).result or {}).get("job")) and time.time() < deadline:
+    time.sleep(0.02)
+assert bg.store.get(job.run_id).result["job"]["id"] == "job-1"
+time.sleep(0.2)
+assert bg.store.get(job.run_id).status == "running"  # checking rarely: webhooks are on for acme
+
+body = json.dumps({"job": "job-1"}).encode()
+unsigned = SimpleNamespace(headers={}, body=body)
+assert webhooks.receive("acme", unsigned) == 401
+assert webhooks.receive("nobody", unsigned) == 404
+finished.set()
+signed = SimpleNamespace(headers={"X-Signature": hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()}, body=body)
+assert webhooks.receive("acme", signed) == 204
+assert executors.join(job.run_id, 10)
+done = bg.get_run(job.run_id, me)
+assert done.status == "done", (done.status, done.error)
+saved = done.result["media"][0]["name"]
+assert saved.endswith(f"jobs/{job.run_id}/1.mp4") and open(f"{root}/{saved}", "rb").read() == b"mp4", saved
+try:
+    bg.get_run(job.run_id, other)
+    raise AssertionError("another user's media job")
+except Exception as e:
+    assert type(e).__name__ == "NotAllowed"
+assert webhooks.receive("acme", signed) == 202  # no running job has that id now
+
+# ---- A subagent started in the background reports back to its parent's thread.
+go = threading.Event()
+
+class Fake(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+boss_replies = iter([
+    AIMessage(content="", tool_calls=[{"name": "delegate", "id": "d1", "args": {
+        "agent": "solo.researcher", "task": "Is invoice A-1 paid?", "background": True}}]),
+    AIMessage(content="I started the researcher."),
+    AIMessage(content="The researcher says it is paid."),
+])
+researcher_replies = iter([AIMessage(content="A-1 is paid.")])
+
+def researcher_model(ref, params, keys):
+    go.wait(10)  # the parent's turn ends first
+    return Fake(messages=researcher_replies)
+
+touchpoint("solo.boss.tp", default="ollama/boss", backend=lambda ref, params, keys: Fake(messages=boss_replies))
+touchpoint("solo.researcher.tp", default="ollama/researcher", backend=researcher_model)
+agent("solo.researcher", description="Looks things up.", touchpoint="solo.researcher.tp", prompt="Answer.")
+agent("solo.boss", description="Delegates.", touchpoint="solo.boss.tp", prompt="Delegate.",
+      subagents=["solo.researcher"], background_subagents=True)
+
+parent = threads.create("solo.boss", me)
+first = run("solo.boss", "Check A-1.", caller=me, thread_id=parent.id)
+assert first.text == "I started the researcher.", first.text
+go.set()
+[child] = [r for r in bg.store.all() if r.parent_thread_id == parent.id]
+assert child.agents == ["solo.boss", "solo.researcher"] and child.thread_id != parent.id, child
+assert executors.join(child.run_id, 10)
+assert bg.store.get(child.run_id).status == "done", bg.store.get(child.run_id).error
+deadline = time.time() + 10
+while time.time() < deadline:
+    reports = [r for r in bg.store.all() if r.reports_on_id == child.run_id]
+    if reports and executors.join(reports[0].run_id, 0.1) and bg.store.get(reports[0].run_id).status == "done":
+        break
+    time.sleep(0.05)
+else:
+    raise AssertionError(f"no report: {[(r.kind, r.status, r.error) for r in bg.store.all()]}")
+messages = bg.graph("solo.boss").get_state(parent.config).values["messages"]
+report = [m for m in messages if REPORT_PREFIX in str(m.content)]
+assert report and "A-1 is paid." in report[0].content, [m.content for m in messages]
+assert messages[-1].content == "The researcher says it is paid."
 print("ok")
 """
     )

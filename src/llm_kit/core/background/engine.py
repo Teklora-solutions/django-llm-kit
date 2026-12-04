@@ -25,6 +25,7 @@ from llm_kit.core.background.records import (
     ACTIVE,
     FINISHED,
     GRAPH,
+    MEDIA,
     RUN_KEY,
     WAITING,
     Conflict,
@@ -110,7 +111,12 @@ class Background:
         self.threads = threads
         self.executor = executor
         self.on_finished = list(on_finished or [])
-        self.runners: dict[str, Callable[[Any], Any]] = {GRAPH: self._run_graph}
+        self.runners: dict[str, Callable[[Any], Any]] = {GRAPH: self._run_graph, MEDIA: self._run_media}
+        from llm_kit.core.background.subagents import Subagents
+
+        self.subagents = Subagents(self)
+        # A background subagent's outcome goes back to its parent's thread.
+        self.on_finished.append(self._report_subagent)
 
     # ================================================================== hooks
 
@@ -185,9 +191,11 @@ class Background:
 
     def run_fields(self, thread: Any, owner: Any) -> dict[str, Any]:
         """The run's thread and owner, as the store saves them."""
+        return {"thread_id": _thread_id(thread), "graph": thread.graph, **self.owner_fields(owner)}
+
+    def owner_fields(self, owner: Any) -> dict[str, Any]:
+        """Who a run acts for, as the store saves it (also for a media job, which has no thread)."""
         return {
-            "thread_id": _thread_id(thread),
-            "graph": thread.graph,
             "user_id": owner.user_id or None,
             "visitor_id": "" if owner.is_authenticated else owner.visitor_id,
             "tenant": owner.tenant_id,
@@ -228,6 +236,7 @@ class Background:
         config["configurable"][RUN_KEY] = run.run_id
         if "llm_kit_agent" in config.get("metadata", {}):
             config["metadata"]["llm_kit_agent_run"] = run.run_id
+        self.subagents.inherit_limits(run, config)
         return config
 
     async def prepare(self, run: Any) -> Any:
@@ -276,8 +285,23 @@ class Background:
             except Exception:
                 logger.exception("on_finished %r failed for run %s", fn, run_id)
 
+    def _report_subagent(self, **kwargs: Any) -> None:
+        self.subagents.report_to_parent(**kwargs)
+
     def notified(self, run_id: str) -> None:
         """The run's ``notified_at`` changed (a webhook for a media job): look now."""
+        from llm_kit.core.media.jobs import wake_local
+
+        wake_local(run_id)
+
+    def notify_media(self, job_id: str) -> int:
+        """A provider said job ``job_id`` changed: its running media job checks it now. Returns how
+        many runs were told (0 when no running job has that id). Needs a store with ``media_runs``."""
+        find = getattr(self.store, "media_runs", None)
+        if find is None:
+            return 0
+        now = self.now()
+        return sum(bool(self.store.update(run_id, status_in=ACTIVE, notified_at=now)) for run_id in find(job_id))
 
     # ================================================================== starting
 
@@ -403,6 +427,57 @@ class Background:
     async def aadvance(self, thread: Any) -> Any | None:
         return await self.call(self.advance, thread)
 
+    def start_media(
+        self,
+        tp: Any,
+        kind: str,
+        request: dict[str, Any],
+        *,
+        params: dict[str, Any] | None = None,
+        requested: str | None = None,
+        owner: Any = None,
+        wait: float | None = None,
+    ) -> Any:
+        """Start a media job in the background and return its run at once (``Touchpoint.start``).
+
+        It acts for ``owner``: their keys, saved settings and budgets. A caller over budget, a
+        model they may not use or a missing key is refused here, before anything is saved."""
+        import json
+
+        from llm_kit.core.errors import BadRequest
+        from llm_kit.core.media import jobs
+        from llm_kit.core.media.kinds import get_kind
+        from llm_kit.core.touchpoints.touchpoint import get_touchpoint
+
+        tp = get_touchpoint(tp) if isinstance(tp, str) else tp
+        kind = get_kind(kind)
+        owner = self.as_owner(owner)
+        tp._media(kind.name, requested, jobs.request_config(owner))  # budgets, the model, keys: refused now
+        try:
+            json.dumps(params or {})
+        except TypeError as e:
+            raise BadRequest(f"A background media job's params must be JSON: {e}") from e
+        executor = self.executor_name()
+        submit = self.submitter(executor)
+        run = self.store.create(
+            kind=MEDIA,
+            payload={
+                "touchpoint": tp.name,
+                "kind": kind.name,
+                "request": jobs.pack(request),
+                "params": dict(params or {}),
+                "model": requested,
+                "wait": wait,
+            },
+            executor=executor if isinstance(executor, str) else getattr(executor, "__name__", "custom"),
+            **self.owner_fields(owner),
+        )
+        self.on_commit(lambda: submit(run.run_id))
+        return run
+
+    async def astart_media(self, tp: Any, kind: str, request: dict[str, Any], **kw: Any) -> Any:
+        return await self.call(lambda: self.start_media(tp, kind, request, **kw))
+
     # ================================================================== running
 
     def execute(self, run_id: str) -> None:
@@ -480,6 +555,22 @@ class Background:
             await self.call(self.finished, run)
         else:
             logger.warning("Background run %s finished %s after it was marked %s", run.run_id, status, run.status)
+
+    async def _run_media(self, run: Any) -> tuple[str, Any, str]:
+        from llm_kit.core.media.errors import MediaJobTimeout
+
+        try:
+            return "done", await self.media_result(run), ""
+        except MediaJobTimeout as exc:  # it may still finish at the provider: keep its id
+            error = str(exc)[:500]
+            await log.send(run.run_id, {"event": "error", "data": {"message": error}})
+            return "error", {"job": {"id": exc.job_id, "model": exc.model}}, error
+
+    async def media_result(self, run: Any) -> dict[str, Any]:
+        """Make a media job's media (``llm_kit.core.media.jobs.run_media``)."""
+        from llm_kit.core.media.jobs import run_media
+
+        return await run_media(self, run)
 
     async def _run_graph(self, run: Any) -> tuple[str, Any, str]:
         from llm_kit.core.observability.context import context as observability_context

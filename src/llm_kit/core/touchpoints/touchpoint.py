@@ -648,12 +648,18 @@ class Touchpoint:
         params: dict[str, Any] | None = None,
         **request: Any,
     ) -> Any:
-        """Make media of ``kind`` in the background (Django): returns its ``BackgroundRun`` at once,
-        to watch, cancel, or hear about through ``media_job_finished``. See ``llm_kit.media.jobs``."""
+        """Make media of ``kind`` in the background: returns its background run at once, to watch,
+        cancel, or hear about when it ends. It runs on the default ``Background``
+        (``Background.start_media``; the Django app's saves a ``BackgroundRun``). It acts for
+        ``owner`` (an ``Owner``), or ``user``/``tenant``. See ``llm_kit.core.media.jobs``."""
         if _background_media is None:
-            raise ConfigError(
-                "Starting media in the background needs a framework that runs background work "
-                "(the Django app). Without one, call the blocking method (video(), image(), ...) instead."
+            from llm_kit.core.background.engine import default_background
+            from llm_kit.core.threads.access import Owner
+
+            if owner is None and (user is not None or tenant is not None):
+                owner = Owner(user=user, tenant=tenant)
+            return default_background().start_media(
+                self, kind, request, params=params, requested=requested, owner=owner, wait=wait
             )
         return _background_media(
             self,
@@ -682,7 +688,7 @@ class Touchpoint:
         wait: float | None = None,
         **params: Any,
     ) -> Any:
-        """``video()`` in the background (Django): returns its ``BackgroundRun`` at once."""
+        """``video()`` in the background: returns its background run at once (see ``start``)."""
         request = _drop_none(_video_request(prompt, image, seconds, size, resolution))
         return self.start(
             "video", owner=owner, user=user, tenant=tenant, requested=requested, wait=wait, params=params, **request

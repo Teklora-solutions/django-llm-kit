@@ -60,27 +60,43 @@ class AgentEnv:
         connections) when it ends, even when the call was abandoned long before."""
         return call()
 
-    # Background subagents: a framework that can run work detached from the request overrides these.
+    # Background subagents: on the default ``Background`` when it has a thread store
+    # (``Background(threads=...)``); a framework with its own background work overrides these.
+
+    def _subagents(self) -> Any:
+        from llm_kit.core.background.engine import default_background
+
+        background = default_background()
+        return background.subagents if background.threads is not None else None
 
     def can_detach(self, config: Any) -> bool:
         """Whether this run may start subagents in the background (a saved thread to report to)."""
-        return False
+        subagents = self._subagents()
+        return subagents is not None and subagents.can_detach(config)
 
     def start_detached(self, agent: str, task: str, config: Any, limits: dict[str, Any]) -> dict[str, Any]:
         """Start ``agent`` on ``task`` in the background for this run; return ``{"id", "status"}``.
 
         ``limits``: ``agents`` (names from the root agent down to it), ``budget`` (USD left, or
         None), ``delegations`` (hand-offs left), ``max_depth``, ``parent_run`` (the parent agent's
-        recorded run id). When it finishes, its answer should come back to the run's thread."""
-        raise ConfigError("Starting subagents in the background needs a framework that runs background work.")
+        recorded run id). When it finishes, its answer comes back to the run's thread."""
+        subagents = self._subagents()
+        if subagents is None:
+            raise ConfigError(
+                "Starting subagents in the background needs a Background with a thread store: "
+                "set_default_background(Background(threads=...))."
+            )
+        return subagents.start(agent, task, config, limits)
 
     def task_status(self, task_id: str, config: Any) -> dict[str, Any] | None:
         """A background task this run's thread started: ``status``, ``agent``, ``answer``; None if unknown."""
-        return None
+        subagents = self._subagents()
+        return subagents.status(task_id, config) if subagents is not None else None
 
     def cancel_task(self, task_id: str, config: Any) -> bool | None:
         """Stop a background task this run's thread started. None if unknown, False if already over."""
-        return None
+        subagents = self._subagents()
+        return subagents.cancel(task_id, config) if subagents is not None else None
 
     def graph(self, name: str, *, ephemeral: bool = False) -> Any:
         """The compiled graph for an agent, with a checkpointer (subagents run on it).

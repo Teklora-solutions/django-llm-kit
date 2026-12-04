@@ -160,7 +160,22 @@ bus.set_bus(bus.RedisBus("redis://localhost:6379/0"))                       # ev
 log.set_log_store(log.RedisLogStore(redis.Redis.from_url("redis://...")))   # events kept for replay
 ```
 
-A `RunStore` has `create`, `get`, `for_thread` and `update(run_id, status_in=..., **changes)`, which changes a run only if its status is one of `status_in`. It must refuse a second `queued` or `running` run on a thread (`Conflict`), atomically: a unique index does it. The `BackgroundRun` model (a partial unique constraint) and `llm_kit.background.service.DjangoRunStore` show how.
+A `RunStore` has `create`, `get`, `for_thread` and `update(run_id, status_in=..., **changes)`, which changes a run only if its status is one of `status_in`. It must refuse a second `queued` or `running` run on a thread (`Conflict`), atomically: a unique index does it. The `BackgroundRun` model (a partial unique constraint) and `llm_kit.background.service.DjangoRunStore` show how. An optional `media_runs(job_id)` lets a provider's webhook reach its media job (below).
+
+### Subagents in the background
+
+An agent with `background_subagents` can hand a long task to a subagent and carry on (`delegate(..., background=true)`). The subagent runs as a background run on a thread of its own, for the same caller, with the limits it inherited. When it finishes, its answer is queued on the parent's thread, so the parent agent takes it up in a turn of its own. The background has to know the threads, and the parent's run has to be on a saved one:
+
+```python
+runs = Background(threads=threads.store)
+set_default_background(runs)
+
+agent("billing.boss", ..., subagents=["billing.researcher"], background_subagents=True)
+thread = threads.create("billing.boss", me)
+run("billing.boss", "Check every unpaid invoice.", caller=me, thread_id=thread.id)
+```
+
+`check_task` and `cancel_task` work as under Django. `Background.subagents` is a `Subagents` from `llm_kit.core.background.subagents`. Override its hooks for threads kept elsewhere: `parent_thread`, `new_thread`, `task` and `state`.
 
 ## Streaming to a client
 
@@ -293,12 +308,37 @@ name = result.media[0].save()
 
 A storage is anything with `save(name, file) -> name`, so a Django storage or your own S3 wrapper also fits.
 
+### Media in the background
+
+A video takes minutes, longer than a request should wait. `tp.start_video(...)` (or `tp.start(kind, ...)`) starts a media job on the default `Background` and returns its run at once. Watch the run like any other background run: `progress` events, then a `media` event, then its status. Cancel it with `runs.cancel(run)`, which cancels the provider's job too when it can. When it is done, the media are saved to the default storage (under `MEDIA_PATH/jobs/<run id>/`), and `run.result` has their names, plus URLs when the storage gives them:
+
+```python
+job = video.start_video("A cat surfing at dawn", owner=me, seconds=8)
+...
+runs.get_run(job.run_id, me).result["media"][0]["name"]
+```
+
+The job acts for `owner`: their keys, saved settings and budgets. A refusal comes before anything is saved. Who may watch or cancel a job follows the thread rules, applied to whoever started it.
+
+A provider's webhook makes the job check at once, instead of waiting for its next check. Turn webhooks on with `MEDIA_WEBHOOKS` (see [Settings](../reference/settings.md)). Your route then answers with the status `receive` returns:
+
+```python
+from llm_kit.core.media import webhooks
+
+@app.post("/llm/media/webhooks/{provider}/")
+async def media_webhook(provider: str, request: Request):
+    hook = SimpleNamespace(headers=request.headers, body=await request.body())
+    return Response(status_code=webhooks.receive(provider, hook))
+```
+
+`receive` checks the signature (Standard Webhooks, HMAC, fal's keys or your own function) and finds the running job. With several processes, it needs a `RunStore` with `media_runs`.
+
 ## What needs Django
 
 These use the database, the cache or Django's request handling. Another framework would need its own versions:
 
-- `DjangoSaver` (checkpoints in your database), and the ready-made endpoints (SSE views, DRF, Channels)
-- Media jobs in the background (`tp.start()` / `start_video()`), subagents that run in the background
+- `DjangoSaver` (checkpoints in your database), and the ready-made endpoints (SSE views, DRF, Channels, the media webhook route)
+- The `media_job_finished` signal (`on_finished` sees media runs too: `run.kind == "media"`)
 - Wakes from model saves, signals and webhook routes (`on_save`, `on_delete`, `on_signal`, `on_webhook`), and the admin's wake controls
 - Tools built from your models, and agent overrides made in the admin
 - The ready-made settings, keys and budgets endpoints and template tags (`llm/api/settings/`, `{% llm_kit_settings %}`)

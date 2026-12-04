@@ -124,6 +124,9 @@ class RunStore(Protocol):
         """Change the run if its status is one of ``status_in`` (any, when None), atomically;
         whether it changed. Raise ``Conflict`` as ``create``."""
 
+    # Optional: ``media_runs(job_id) -> [run ids]``, the active media runs whose provider job is
+    # ``job_id``, so a provider's webhook reaches its job (``Background.notify_media``).
+
 
 class MemoryRunStore:
     """Runs in this process (tests, scripts, the ``"thread"`` executor in one process)."""
@@ -173,6 +176,17 @@ class MemoryRunStore:
             for name, value in changes.items():
                 setattr(run, name, value)
             return True
+
+    def media_runs(self, job_id: str) -> list[str]:
+        """Active media runs whose provider job is ``job_id`` (for webhooks)."""
+        with self._lock:
+            return [
+                r.id
+                for r in self._runs.values()
+                if r.kind == MEDIA
+                and r.status in ACTIVE
+                and job_id in {((r.result or {}).get("job") or {}).get(k) for k in ("id", "provider_id")}
+            ]
 
     def all(self) -> list[RunRecord]:
         with self._lock:
