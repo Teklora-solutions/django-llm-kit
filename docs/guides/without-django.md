@@ -182,6 +182,56 @@ Events and state are kept in memory. For several processes (or tickers), give `W
 
 Model, signal and webhook sources (`on_save`, `on_delete`, `on_signal`, `on_webhook`) are the Django app's; elsewhere, call `engine.fire` from your own hooks or write a `Source`.
 
+## Settings, keys and budgets your users manage
+
+Tenants and users can save a model choice and parameters for a touchpoint (`settable=`), settings of your own, provider keys they bring, and spending limits. It works as in the [Django app](settings.md). `setup()` installs a `Scoped` service that keeps all of these in memory. Calls made for a caller (`tp.model(caller=owner)`, or inside a run for that owner) use what was saved for them:
+
+```python
+from llm_kit.core.scoped import Param, Settable, Setting
+from llm_kit.core.scoped.registry import register
+from llm_kit.core.scoped.service import default_scoped
+from llm_kit.core.threads import Owner
+
+env = llm_kit.core.setup({
+    "ENCRYPTION_KEYS": [os.environ["KEYS_SECRET"]],     # stored keys are Fernet-encrypted ([crypto] extra)
+    "BYOK_SCOPES": ["tenant", "user"],
+    "SCOPE_PERMISSIONS": {"tenant": lambda user, tenant: is_workspace_admin(user, tenant)},
+    "BUDGET_PERIODS": ["day", "month"],
+    "BUDGET_EDITORS": {"user": ["user"], "tenant": ["platform"]},
+})
+scoped = default_scoped()
+me = Owner(user=user_id, tenant=workspace_id)
+
+scoped.save(me, "user", "param.temperature", 0.2, touchpoint="support.chat")
+register(Setting("app.tone", type="choice", choices=["friendly", "formal"], default="friendly"))
+tone = scoped.value("app.tone", me)                     # user's, else tenant's, else platform's, else default
+scoped.add_key(me, "user", "openai", secret, verify=True)
+scoped.set_budget(me, "user", "day", "5")
+support.model(caller=me).invoke(messages)              # their model, temperature, key and budget
+```
+
+The rules are the Django app's:
+
+- Who may edit each scope: users edit their own values, and tenants follow `SCOPE_PERMISSIONS`. The platform scope belongs to owners with `staff=True`, unless `SCOPE_PERMISSIONS["platform"]` says otherwise. A platform admin acts on another tenant or user with `scoped.target(admin, "tenant", id)`.
+- Saved values are validated against their declaration. Model choices stay inside the touchpoint's bounds and the catalogue.
+- The key policies are the same: `KEY_POLICY` and `Settable(keys=)`.
+- Budgets apply per tenant, per member and per user.
+
+Platform keys you add with `scoped.add_platform_key(provider, key)` come after `CREDENTIALS`.
+
+The `Scoped` methods are what an API route would call:
+
+- `list_keys`, `add_key`, `test_key`, `remove_key`
+- `list_budgets`, `set_budget`, `remove_budget`, `member_overrides`
+- `can_edit`, `value`, `save`, `clear`
+
+To keep data in your database, pass `setup(scoped=Scoped(values=..., budgets=..., keys=...))`. Each argument implements one of the `ValuesStore`, `BudgetStore` and `KeyStore` protocols from `llm_kit.core.scoped.store`. The Django stores in `llm_kit.scoped.service` show how. A subclass can change the hooks:
+
+- `is_platform_admin`
+- `updated_by`
+- `now`
+- the `*_changed` methods, which drop caches
+
 ## Recording
 
 `setup` starts the recorder. To start it on its own, or with other sinks:
@@ -217,7 +267,7 @@ These use the database, the cache or Django's request handling. Another framewor
 - Media jobs in the background (`tp.start()` / `start_video()`), subagents that run in the background
 - Wakes from model saves, signals and webhook routes (`on_save`, `on_delete`, `on_signal`, `on_webhook`), and the admin's wake controls
 - Tools built from your models, and agent overrides made in the admin
-- Provider keys stored encrypted in the database, and settings, keys and budgets your users manage
+- The ready-made settings, keys and budgets endpoints and template tags (`llm/api/settings/`, `{% llm_kit_settings %}`)
 - Monitoring queries, alerts and the admin
 
-The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits), and the catalogue, thread, run and wake stores. The Django app is one implementation of each.
+The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits), and the catalogue, thread, run, wake, scoped-values, budget and key stores. The Django app is one implementation of each.

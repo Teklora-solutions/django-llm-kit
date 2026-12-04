@@ -55,6 +55,15 @@ class LLMKitConfig(AppConfig):
         set_default_background(run_service.engine)
         core_bus.set_bus_factory(lambda: run_bus.get_bus())
         core_log.set_log_factory(lambda: run_log.get_log())
+        # Scoped settings, budgets and keys: the ScopedSetting, ScopedBudget and ProviderKey models;
+        # a saved model choice's options from the catalogue tables.
+        from llm_kit.core.scoped.registry import set_model_options
+        from llm_kit.core.scoped.service import set_default_scoped
+        from llm_kit.scoped import options as scoped_options
+        from llm_kit.scoped import service as scoped_service
+
+        set_default_scoped(scoped_service.engine)
+        set_model_options(lambda tp, owner: scoped_options.model_options(tp, owner))
         autodiscover_modules("touchpoints")
         # Recording: sinks from LLM_KIT["RECORD_SINKS"], prices from the catalogue.
         from llm_kit.observability.setup import configure as configure_observability

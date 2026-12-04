@@ -819,7 +819,10 @@ def caller_ids(caller: Any) -> tuple[str, str]:
     """``(user id, tenant id)`` as recorded on calls, "" when unknown, for a ``Caller``, an
     ``Owner`` or a user."""
     user = getattr(caller, "user", caller)
-    user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
+    if isinstance(user, (str, int)) and not isinstance(user, bool):  # an id (``Owner(user="u1")``)
+        user_id = user if user != "" else None
+    else:
+        user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
     tenant = getattr(caller, "tenant_id", None)
     return ("" if user_id is None else str(user_id)), ("" if tenant in (None, "") else str(tenant))
 

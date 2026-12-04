@@ -42,6 +42,10 @@ class LocalEnv:
     * Rate limits from ``RATE_LIMITS`` (off with ``RATE_LIMIT_BACKEND="off"``), counted in
       ``rate_limit_store`` (default: this process only).
     * ``breaker``: skips providers whose circuit is open.
+    * ``scoped``: a ``Scoped`` (``llm_kit.core.scoped.service``): what callers' tenants and users
+      saved (a model, parameters), their budgets and the keys they brought apply to their calls,
+      and the platform keys it stores come after ``CREDENTIALS``. None: only ``CREDENTIALS`` and
+      environment variables, and callers change nothing.
     """
 
     def __init__(
@@ -51,7 +55,9 @@ class LocalEnv:
         overrides: Mapping[str, Override | Mapping[str, Any]] | None = None,
         rate_limit_store: Any = None,
         breaker: CircuitBreaker | None = None,
+        scoped: Any = None,
     ) -> None:
+        self.scoped = scoped
         self.catalogue: CatalogueStore | None = (
             None if catalogue is False else (catalogue if catalogue not in (None, True) else MemoryStore())
         )
@@ -121,6 +127,10 @@ class LocalEnv:
             self._entries = None
         return report
 
+    def refs(self) -> list[str]:
+        """Every model the catalogue lists (``provider/model_id``), removed ones left out."""
+        return sorted(f"{p}/{m}" for (p, m), e in self._index().items() if not e.removed)
+
     def prices(self, ref: str) -> dict[str, Any] | None:
         """Catalogue prices for the recorder (``price_*`` values), removed models included."""
         hit = self.entry(ref, include_removed=True) if ref else None
@@ -141,6 +151,10 @@ class LocalEnv:
     def api_keys(self, provider: str) -> list[str]:
         provider = normalise_provider(provider)
         keys = source_api_keys(provider)
+        if self.scoped is not None:  # the platform's stored keys
+            for key in self.scoped.scoped_keys("", "").get(provider, []):
+                if key not in keys:
+                    keys.append(key)
         self._index()
         for key in env_api_keys(provider, self._env_names.get(provider, [])):
             if key not in keys:
@@ -161,6 +175,10 @@ class LocalEnv:
     def circuit_open(self, provider: str) -> bool:
         return self.breaker.is_open(provider)
 
+    def for_caller(self, caller: Any) -> Any:
+        """This env for one caller (``Touchpoint.env_for``): see ``scoped``."""
+        return self if self.scoped is None else self.scoped.env(self, caller)
+
 
 def setup(
     settings: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
@@ -173,12 +191,15 @@ def setup(
     observers: list[Callable[[Any], None]] | None = None,
     spend_seed: Callable[..., Any] | None = None,
     spend_counter: Any = None,
+    scoped: Any = None,
 ) -> LocalEnv:
     """Wire llm-kit for a project without a framework; returns the ``LocalEnv`` it installed.
 
     ``settings``: the ``LLM_KIT`` keys (a dict, or a function returning one each time); None keeps
     what ``config.configure`` was given. ``sinks``: as ``observability.setup`` (default
     ``RECORD_SINKS``, else ``["log"]``). ``observers``: more ``fn(call)`` fed every recorded call.
+    ``scoped``: a ``Scoped`` with your stores for saved settings, budgets and provider keys; None
+    keeps them in memory (``llm_kit.core.scoped.service.default_scoped()``).
     """
     from llm_kit.core import observability
     from llm_kit.core.observability.breaker import observer
@@ -187,7 +208,14 @@ def setup(
     if settings is not None:
         config.configure(settings)
     breaker = CircuitBreaker(breaker_store, Policy(**(config.get("CIRCUIT_BREAKER") or {})))
-    env = LocalEnv(catalogue=catalogue, overrides=overrides, rate_limit_store=rate_limit_store, breaker=breaker)
+    from llm_kit.core.scoped.service import default_scoped, set_default_scoped
+
+    if scoped is not None:
+        set_default_scoped(scoped)
+    scoped = default_scoped()
+    env = LocalEnv(
+        catalogue=catalogue, overrides=overrides, rate_limit_store=rate_limit_store, breaker=breaker, scoped=scoped
+    )
     set_default_env(env)
     observability.setup(
         sinks,

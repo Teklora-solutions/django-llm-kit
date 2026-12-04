@@ -452,3 +452,132 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_scoped_settings_keys_and_budgets_without_django():
+    result = run_isolated(
+        BLOCK_DJANGO
+        + """
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+import llm_kit.core
+from llm_kit.core import observability
+from llm_kit.core.errors import BudgetExceeded
+from llm_kit.core.scoped import KeyPolicy, Param, Settable, Setting
+from llm_kit.core.scoped.registry import definition, register
+from llm_kit.core.scoped.service import NotPermitted, default_scoped
+from llm_kit.core.threads import Owner
+from llm_kit.core.touchpoints import touchpoint
+from llm_kit.core.touchpoints.policy import ClientChoice
+from llm_kit.core.touchpoints.touchpoint import with_caller
+
+used = []
+
+def fake(ref, params, api_keys):
+    used.append((ref, dict(params), list(api_keys)))
+    reply = AIMessage(content="hi", usage_metadata={"input_tokens": 1000, "output_tokens": 1000, "total_tokens": 2000})
+    return GenericFakeChatModel(messages=iter([reply] * 5))
+
+env = llm_kit.core.setup({
+    "CREDENTIALS": lambda provider: "sk-platform" if provider == "openai" else None,
+    "ENCRYPTION_KEYS": ["a test encryption key"],
+    "BYOK_SCOPES": ["tenant", "user"],
+    "BUDGET_PERIODS": ["day"],
+    "BUDGET_EDITORS": {"user": ["user"]},
+    "SCOPE_PERMISSIONS": {"tenant": lambda user, tenant: user == "boss"},
+})
+scoped = default_scoped()
+alice, boss = Owner(user="alice", tenant="acme"), Owner(user="boss", tenant="acme")
+admin, visitor = Owner(user="root", staff=True), Owner(visitor="v1", tenant="acme")
+
+tp = touchpoint(
+    "solo.scoped",
+    default="openai/gpt-4o-mini",
+    choice=ClientChoice(allow=["openai/*"]),
+    settable=Settable(
+        model=("tenant", "user"),
+        params={"temperature": Param("number", min=0, max=1, scopes=("user",))},
+        keys=KeyPolicy.OWN_THEN_PLATFORM,
+    ),
+    backend=fake,
+)
+
+# Who may change what: users themselves, the tenant per SCOPE_PERMISSIONS, the platform its staff.
+assert scoped.can_edit(alice, "user") and not scoped.can_edit(visitor, "user")
+assert scoped.can_edit(boss, "tenant") and not scoped.can_edit(alice, "tenant")
+assert scoped.can_edit(admin, "platform") and not scoped.can_edit(alice, "platform")
+try:
+    scoped.save(alice, "tenant", "model", "openai/gpt-4.1", touchpoint="solo.scoped")
+    raise AssertionError("alice saved the tenant's model")
+except NotPermitted:
+    pass
+
+# A saved model choice may name what the catalogue lists inside the touchpoint's bounds.
+options = [o["value"] for o in definition("model", "solo.scoped").options(alice)]
+assert "openai/gpt-4.1" in options and all(o.startswith("openai/") for o in options), options[:5]
+try:
+    scoped.save(boss, "tenant", "model", "anthropic/claude-haiku-4-5", touchpoint="solo.scoped")
+    raise AssertionError("a model outside the bounds was saved")
+except ValueError:
+    pass
+
+# Saved values apply to the caller's calls: the tenant's model, the user's temperature.
+scoped.save(boss, "tenant", "model", "openai/gpt-4.1", touchpoint="solo.scoped")
+scoped.save(alice, "user", "param.temperature", 0.3, touchpoint="solo.scoped")
+tp.model(caller=alice).invoke("x")
+assert used[-1][0] == "openai/gpt-4.1" and used[-1][1].get("temperature") == 0.3, used[-1]
+tp.model().invoke("x")  # nobody: the defaults
+assert used[-1][0] == "openai/gpt-4o-mini" and "temperature" not in used[-1][1], used[-1]
+
+# Settings of your own: narrowest saved value, else the default; a platform admin acts on a tenant.
+register(Setting("app.tone", type="choice", choices=["friendly", "formal"], default="friendly"))
+assert scoped.value("app.tone", alice) == "friendly"
+scoped.save(scoped.target(admin, "tenant", "acme"), "tenant", "app.tone", "formal")
+assert scoped.value("app.tone", alice) == "formal"
+try:
+    scoped.target(alice, "tenant", "other")
+    raise AssertionError("alice acted on another tenant")
+except NotPermitted:
+    pass
+assert scoped.clear(boss, "tenant", "app.tone") and scoped.value("app.tone", alice) == "friendly"
+
+# Keys a user brings: stored encrypted, listed without the secret, tried before the platform's.
+row = scoped.add_key(alice, "user", "openai", "sk-alice-0123456789")
+assert row["fingerprint"].startswith("…6789") and "sk-alice" not in str(scoped.list_keys(alice, "user"))
+assert scoped.keys.list("user", "alice")[0].key_encrypted != "sk-alice-0123456789"
+before = len(used)
+tp.model(caller=alice).invoke("x")  # one attempt per owner: hers, then the platform's
+assert [u[2] for u in used[before:]] == [["sk-alice-0123456789"], ["sk-platform"]], used[before:]
+assert scoped.remove_key(alice, "user", row["id"])
+before = len(used)
+tp.model(caller=alice).invoke("x")
+assert [u[2] for u in used[before:]] == [["sk-platform"]], used[before:]
+try:
+    scoped.add_key(visitor, "user", "openai", "sk-visitor-0123456789")
+    raise AssertionError("a visitor stored a key")
+except NotPermitted:
+    pass
+
+# Platform keys stored in the key store come after CREDENTIALS.
+scoped.add_platform_key("anthropic", "sk-ant-stored-0123")
+assert env.api_keys("anthropic")[:1] == ["sk-ant-stored-0123"], env.api_keys("anthropic")
+
+# A user's own budget, counted from their recorded calls.
+budget = scoped.set_budget(alice, "user", "day", "0.000001")
+assert budget["amount"] == "0.000001" and budget["spent"] == "0.0000"
+config = tp.run_config(with_caller(None, alice))
+tp.model(config=config).invoke("x", config=config)
+observability.flush()
+try:
+    tp.model(caller=alice)
+    raise AssertionError("over budget, still allowed")
+except BudgetExceeded:
+    pass
+tp.model(caller=boss)  # boss has no budget
+assert scoped.remove_budget(alice, "user", "day")
+tp.model(caller=alice)
+print("ok")
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

@@ -82,7 +82,7 @@ jobs:
         with:
           python-version: "3.11"
           activate-environment: true
-      - run: uv pip install . pytest pytest-asyncio
+      - run: uv pip install ".[crypto]" pytest pytest-asyncio
       - run: python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('django') is not None)"
       - run: pytest -q --noconftest -o DJANGO_SETTINGS_MODULE= tests/test_core_boundary.py
 
