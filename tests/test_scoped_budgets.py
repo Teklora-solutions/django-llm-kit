@@ -109,6 +109,8 @@ def test_who_may_set_which_budget(world, settings):
     with pytest.raises(NotPermitted):
         budgets.set_budget(carol, "member", "day", 1)  # only acme's managers
     budgets.set_budget(carol, "user", "day", 1)  # her own
+    budgets.set_budget(carol, "user", "day", 500)
+    assert [b["amount"] for b in budgets.list_for(carol, "user")] == ["500"]  # not "5E+2"
     with pytest.raises(ValueError, match="period"):
         budgets.set_budget(carol, "user", "week", 1)  # not in BUDGET_PERIODS
     with pytest.raises(ValueError, match="negative"):

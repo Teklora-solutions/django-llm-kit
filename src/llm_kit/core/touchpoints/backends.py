@@ -521,6 +521,8 @@ def get_factory(name: str | Factory | None) -> Factory:
     if callable(name):
         return name
     name = name or config.get("MODEL_BACKEND") or "auto"
+    if callable(name):  # MODEL_BACKEND may be the factory itself
+        return name
     if name == "auto":
         name = "litellm" if _litellm_installed() else "langchain"
     if name == "litellm":

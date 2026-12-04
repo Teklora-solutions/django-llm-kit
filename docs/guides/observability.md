@@ -1,10 +1,10 @@
 ---
-description: Every model call, tool call and run is recorded with tokens, cost, latency, fallbacks and classified errors, to the database, JSON logs, OpenTelemetry or your own sink.
+description: Every model call, tool call and run is recorded with tokens, cost, latency, fallbacks and classified errors, to JSON logs, OpenTelemetry, your own sink, or with Django the database.
 ---
 
 # Observability
 
-Every call through a touchpoint, and every graph or agent run started through llm-kit, is recorded. There is nothing to add to your code.
+Every call through a touchpoint, and every graph or agent run started through llm-kit, is recorded. There is nothing to add to your code. Recording starts with the Django app, or with `llm_kit.core.setup()` elsewhere (see [Outside Django](without-django.md#recording)).
 
 ## What is recorded
 
@@ -15,8 +15,8 @@ Every call through a touchpoint, and every graph or agent run started through ll
 | **Tool call** | name, duration, status, input/output hashes |
 
 - **Cost** comes from the [catalogue](catalogue.md), including cached-token and long-context pricing. A model without a known price is flagged `unpriced`; it is never counted as $0.
-- **A failed primary and the fallback that answered are two rows**, so you can see how often each provider fails.
-- **Content is not stored** by default, only hashes. Opt in per touchpoint with `touchpoint(..., capture=True)` or globally with `CAPTURE_CONTENT`. Captured content is cleared after `CONTENT_RETENTION_DAYS` by `llm_kit_prune`.
+- **A failed primary and the fallback that answered are two records**, so you can see how often each provider fails.
+- **Content is not stored** by default, only hashes. Opt in per touchpoint with `touchpoint(..., capture=True)` or globally with `CAPTURE_CONTENT`. With Django, captured content is cleared after `CONTENT_RETENTION_DAYS` by `llm_kit_prune`.
 
 ## Errors
 
@@ -32,16 +32,18 @@ from llm_kit.observability import classify_error, is_retryable
 kind = classify_error(exc)
 ```
 
-## Context outside requests
+## Who a call is for
 
-Requests carry the user automatically. In Celery tasks, scripts or management commands, set it yourself:
+Each record has a user, a tenant and tags. Set them around your calls:
 
 ```python
 from llm_kit import observability
 
-with observability.context(user=user, tenant=org, tags={"job": "nightly"}):
+with observability.context(user=user_id, tenant=org_id, tags={"job": "nightly"}):
     summarise.complete(text)
 ```
+
+Contexts nest: an inner one inherits the outer one's values and overrides those it sets. Calls made for a caller (a run with `caller=`, or `tp.model(caller=owner)`) record that caller already, and with Django so do requests through llm-kit's endpoints. Use a context for the rest: workers, scripts, management commands.
 
 ## It never slows a call down
 
@@ -49,14 +51,14 @@ Callbacks only enqueue records; a background thread prices and writes them in ba
 
 ## Sinks
 
-`RECORD_SINKS` (default `["database", "log"]`; [without Django](without-django.md#recording), `["log"]`):
+`RECORD_SINKS` says where records go. The default is `["log"]`, and `["database", "log"]` with Django.
 
 | Sink | Writes |
 |---|---|
-| `"database"` | the *LLM calls*, *LLM runs* and *Tool calls* tables (admin and [monitoring](monitoring.md) read these) |
 | `"log"` | one JSON line per record on the `llm_kit.calls` logger, never including content |
 | `"otel"` | OpenTelemetry spans with the GenAI semantic conventions (`[otel]` extra) |
 | `"myapp.sinks:Sink"` | your own class with `write(calls, runs, tools)` |
+| `"database"` | Django only: the *LLM calls*, *LLM runs* and *Tool calls* tables (`LLMCall`, `LLMRun`, `ToolCall`), which the admin and [monitoring](monitoring.md) read |
 
 `OBSERVABILITY: False` turns recording off.
 

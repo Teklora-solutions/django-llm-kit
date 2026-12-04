@@ -1,18 +1,22 @@
 ---
-description: Every key of the LLM_KIT settings dict, with its default and meaning.
+description: Every llm-kit setting (LLM_KIT in Django, or llm_kit.core.setup() elsewhere), with its default and meaning.
 ---
 
 # Settings
 
-All settings live in one dict in `settings.py`:
+All settings live in one dict: `LLM_KIT` in a Django project's `settings.py`, or the dict given to `llm_kit.core.setup()` elsewhere (a function instead of the dict is read on every use).
 
 ```python
-LLM_KIT = {
+LLM_KIT = {                       # Django settings.py
     "GRAPHS": {...},
     "REQUIRE_AUTH": True,
     ...
 }
+
+llm_kit.core.setup({...})         # any other Python app: the same keys
 ```
+
+Some keys only mean something to the Django app (its endpoints, admin, database and cache); their descriptions say so.
 
 ## Graphs and transports
 
@@ -61,7 +65,7 @@ LLM_KIT = {
 
 | Key | Default | Meaning |
 |---|---|---|
-| `MODEL_BACKEND` | `"auto"` | `litellm`, `langchain`, or a dotted path to `fn(ref, params, api_keys) -> BaseChatModel` |
+| `MODEL_BACKEND` | `"auto"` | `litellm`, `langchain`, a dotted path to `fn(ref, params, api_keys) -> BaseChatModel`, or that function itself |
 | `EMBEDDING_BACKEND` | `"auto"` | `litellm`, `langchain`, or a dotted path to `fn(ref, params, api_keys)` returning an embedder ([embeddings](../guides/touchpoints.md#embeddings)) |
 | `EMBEDDING_BATCH_SIZE` | `{}` | the most inputs one embedding call to a model may take, `{"vertex_ai/gemini-embedding-2": 1}` (patterns; `0`: no limit). Lists are [split into calls of that size](../guides/touchpoints.md#one-vector-per-input) |
 | `EMBEDDING_CONCURRENCY` | `4` | calls `aembed()` runs at once when it splits a list |

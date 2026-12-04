@@ -27,41 +27,102 @@ Anything else can wake one too: ``wakes.fire("billing.inbox", data={"text": ...}
 from a queue consumer or a command, a ``Source`` subclass that pushes events, or a ``PollSource``
 subclass the ticker asks for new ones.
 
-Each event is kept as a ``WakeLog`` row (what happened, what it started, or why it didn't), and
+Outside Django the model, signal and webhook sources aren't there: call ``wakes.tick()`` every
+minute and ``wakes.fire(...)`` from your own code, on the engine ``wakes.set_default_wakes`` installed.
+
+In Django, each event is kept as a ``WakeLog`` row (what happened, what it started, or why it didn't), and
 the run it starts has ``context["wake"]``, ``["wake_event"]`` and ``["wake_depth"]``.
 """
 
-from llm_kit.wakes.fire import afire, fire, pause, resume, spent_today, wake_paused
-from llm_kit.wakes.schedules import PollSource, at, cron, every
-from llm_kit.wakes.sources import after, on_delete, on_save, on_signal
-from llm_kit.wakes.spec import Source, UnknownWake, Wake, WakeEvent, WakeSpec, all_wakes, get_wake, remove, wake
-from llm_kit.wakes.ticker import tick
-from llm_kit.wakes.webhooks import on_webhook
+from llm_kit.core.framework import django_app
 
-__all__ = [
-    "PollSource",
-    "Source",
-    "UnknownWake",
-    "Wake",
-    "WakeEvent",
-    "WakeSpec",
-    "afire",
-    "after",
-    "all_wakes",
-    "at",
-    "cron",
-    "every",
-    "fire",
-    "get_wake",
-    "on_delete",
-    "on_save",
-    "on_signal",
-    "on_webhook",
-    "pause",
-    "remove",
-    "resume",
-    "spent_today",
-    "tick",
-    "wake",
-    "wake_paused",
-]
+if django_app():
+    from llm_kit.wakes.fire import afire, fire, pause, resume, spent_today, wake_paused
+    from llm_kit.wakes.schedules import PollSource, at, cron, every
+    from llm_kit.wakes.sources import after, on_delete, on_save, on_signal
+    from llm_kit.wakes.spec import Source, UnknownWake, Wake, WakeEvent, WakeSpec, all_wakes, get_wake, remove, wake
+    from llm_kit.wakes.ticker import tick
+    from llm_kit.wakes.webhooks import on_webhook
+
+    __all__ = [
+        "PollSource",
+        "Source",
+        "UnknownWake",
+        "Wake",
+        "WakeEvent",
+        "WakeSpec",
+        "afire",
+        "after",
+        "all_wakes",
+        "at",
+        "cron",
+        "every",
+        "fire",
+        "get_wake",
+        "on_delete",
+        "on_save",
+        "on_signal",
+        "on_webhook",
+        "pause",
+        "remove",
+        "resume",
+        "spent_today",
+        "tick",
+        "wake",
+        "wake_paused",
+    ]
+
+else:
+    from llm_kit.core.framework import needs_django
+    from llm_kit.core.wakes import (
+        PollSource,
+        Source,
+        UnknownWake,
+        Wake,
+        WakeEvent,
+        Wakes,
+        WakeSpec,
+        after,
+        all_wakes,
+        at,
+        cron,
+        every,
+        get_wake,
+        remove,
+        set_default_timezone,
+        set_default_wakes,
+        wake,
+    )
+    from llm_kit.core.wakes.api import afire, fire, pause, resume, spent_today, tick
+
+    __all__ = [
+        "PollSource",
+        "Source",
+        "UnknownWake",
+        "Wake",
+        "WakeEvent",
+        "WakeSpec",
+        "Wakes",
+        "afire",
+        "after",
+        "all_wakes",
+        "at",
+        "cron",
+        "every",
+        "fire",
+        "get_wake",
+        "pause",
+        "remove",
+        "resume",
+        "set_default_timezone",
+        "set_default_wakes",
+        "spent_today",
+        "tick",
+        "wake",
+    ]
+
+    __getattr__ = needs_django(
+        __name__,
+        {"on_save", "on_delete", "on_signal", "on_webhook", "wake_paused"},
+        "Elsewhere, call wakes.fire() from your own hooks or routes, or write a Source.",
+    )

@@ -781,3 +781,121 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_public_packages_run_on_core_without_django():
+    result = run_isolated(
+        BLOCK_DJANGO
+        + """
+from decimal import Decimal
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
+import llm_kit.core
+from llm_kit import agent, agents, background, scoped, tools, touchpoint, wakes
+from llm_kit.core.background import executors
+from llm_kit.core.threads import NotAllowed, Owner, Threads
+
+class Fake(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+hooked = []
+
+def hook(run):
+    hooked.append((run.graph, run.owner.user_id, dict(run.context)))
+
+plain = lambda ref, params, keys: Fake(messages=iter([AIMessage(content="ok")]))  # noqa: E731
+llm_kit.core.setup({
+    "RECORD_SINKS": [],
+    "SCOPE_PERMISSIONS": {"user": lambda user, scope_id: True},
+    "RUN_HOOKS": [hook],
+    "MODEL_BACKEND": plain,              # a factory, not only a dotted path
+}, catalogue=False)
+me, other = Owner(user="u1", tenant="t1"), Owner(user="u2", tenant="t1")
+seen = []
+
+@tool
+def whoami(config: RunnableConfig) -> str:
+    \"\"\"Who is asking.\"\"\"
+    caller = tools.caller_from(config)
+    seen.append((caller.user_id, caller.tenant_id))
+    return f"{caller.user_id}@{caller.tenant_id}"
+
+tools.register(whoami, permission=tools.AUTHENTICATED, category="me")
+assert [t.name for t in tools.for_user(me)] == ["whoami"]
+assert tools.for_user(Owner(visitor="v1")) == []
+
+call = AIMessage(content="", tool_calls=[{"name": "whoami", "args": {}, "id": "c1"}])
+replies = iter([call, AIMessage(content="done")])
+
+def model(ref, params, keys):
+    return Fake(messages=replies)
+
+touchpoint("pub.tp", default="ollama/fake", backend=model)
+agent("pub.helper", description="Helps.", touchpoint="pub.tp", prompt="Help.", tools=tools.select(categories=["me"]))
+touchpoint("pub.plain.tp", default="ollama/plain")    # MODEL_BACKEND
+agent("pub.plain", description="Answers.", touchpoint="pub.plain.tp", prompt="Answer.")
+
+# agents.run for a user and tenant: the tool sees them.
+assert agents.run("pub.helper", "Who am I?", user="u1", tenant="t1").text == "done"
+assert seen == [("u1", "t1")], seen
+
+# Run hooks see the run's owner and context; a thread supplies the user and tenant.
+assert ("pub.helper", "u1", {}) in hooked
+threads = Threads()
+mine = threads.create("pub.plain", me)
+hooked.clear()
+assert agents.run("pub.plain", "Hi.", thread=mine, context={"channel": "sms"}).text == "ok"
+assert hooked == [("pub.plain", "u1", {"channel": "sms"})], hooked
+
+# agents.start: a background run on a new thread, watched through llm_kit.background.
+background.set_default_background(background.Background(threads=threads.store))
+run = agents.start("pub.plain", "Anything new?", user="u1", tenant="t1")
+assert executors.join(run.run_id, 10)
+assert background.get_run(run.run_id, me).status == "done", background.get_run(run.run_id, me).error
+try:
+    background.get_run(run.run_id, other)
+except NotAllowed:
+    pass
+else:
+    raise AssertionError("another user saw the run")
+
+# wakes: declared and fired through llm_kit.wakes, on the installed engine.
+wakes.set_default_wakes(wakes.Wakes(background=background.default_background(), threads=threads))
+wakes.wake("pub.ping", agent="pub.plain", when=wakes.every("1d"), task="ping {data[n]}", act_as="u1", thread="new")
+log = wakes.fire("pub.ping", {"n": 1}, key="k1")
+assert log.outcome == "started", log
+assert executors.join(log.run.run_id, 10)
+wakes.pause("pub.ping", "testing")
+assert wakes.fire("pub.ping", {"n": 2}, key="k2").outcome != "started"
+wakes.resume("pub.ping")
+assert isinstance(wakes.spent_today("pub.ping"), Decimal)
+
+# scoped: settings saved and read through llm_kit.scoped.
+scoped.register(scoped.Setting("pub.tone", type="choice", choices=["friendly", "formal"], default="friendly"))
+assert scoped.value("pub.tone", me) == "friendly"
+scoped.save(me, "user", "pub.tone", "formal")
+assert scoped.value("pub.tone", me) == "formal" and scoped.value("pub.tone", other) == "friendly"
+
+# The Django app's own names say so.
+for stmt, words in [
+    ("from llm_kit.wakes import on_save", "INSTALLED_APPS"),
+    ("from llm_kit.tools import expose", "INSTALLED_APPS"),
+    ("from llm_kit.background import run_finished", "on_finished"),
+    ("import llm_kit.catalogue", "env.lookup"),
+]:
+    try:
+        exec(stmt)
+    except ImportError as e:
+        assert words in str(e), (stmt, e)
+    else:
+        raise AssertionError(stmt)
+
+assert not [m for m in sys.modules if m == "django" or m.startswith("django.")]
+print("ok")
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

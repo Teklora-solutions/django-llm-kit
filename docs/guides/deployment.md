@@ -1,8 +1,15 @@
 ---
-description: Running django-llm-kit in production - ASGI, caches, scheduled jobs, keys, and retention.
+description: Running the Django app in production - ASGI, caches, scheduled jobs, keys, and retention - and where the same concerns are covered outside Django.
 ---
 
 # Deployment
+
+This page is about running the Django app. The concerns are the same in any Python app (shared state for several processes, a worker for long runs, a ticker for wakes, keys), but there you wire them yourself:
+
+- shared rate limits, circuits, catalogue and spend: [Several processes](without-django.md#several-processes);
+- background runs, their events and workers: [Background runs](without-django.md#background-runs);
+- serving runs over HTTP: [Streaming to a client](without-django.md#streaming-to-a-client);
+- the wake ticker (`engine.tick()` every minute): [Wakes](without-django.md#wakes).
 
 ## Serve with ASGI
 

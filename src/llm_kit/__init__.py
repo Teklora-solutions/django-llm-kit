@@ -1,9 +1,13 @@
-"""django-llm-kit: LangGraph & LangChain for Django.
+"""django-llm-kit: LangGraph & LangChain for your Python app, with a Django app built in.
 
 Most-used entry points::
 
-    from llm_kit import touchpoint, ClientChoice, ServerChoice, get_graph, DjangoSaver, agent
-    from llm_kit import catalogue
+    from llm_kit import touchpoint, ClientChoice, ServerChoice, agent
+    from llm_kit import agents, tools, wakes, scoped, background
+
+They work in any Python app (call ``llm_kit.core.setup()`` once at start-up). In a Django project
+(``"llm_kit"`` in ``INSTALLED_APPS``) they keep their state in your database, and the Django app
+adds ``get_graph``, ``DjangoSaver``, ``llm_kit.catalogue``, endpoints and the admin.
 """
 
 __version__ = "0.3.0"

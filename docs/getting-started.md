@@ -1,32 +1,65 @@
 ---
-description: Install django-llm-kit, register a graph and a touchpoint, add the URLs, and stream your first reply.
+description: Install django-llm-kit, declare a touchpoint and an agent, and run it, in any Python app or in a Django project.
 ---
 
 # Getting started
 
+llm-kit runs in any Python app: a script, a worker, FastAPI or another framework. In a Django project, the Django app adds the database tables, endpoints and admin. Start with [Any Python app](#any-python-app) or go straight to [In a Django project](#in-a-django-project).
+
 ## Install
 
 ```
-pip install "django-llm-kit[all]"
+pip install "django-llm-kit[litellm]"   # any Python app
+pip install "django-llm-kit[all]"       # a Django project: the Django app and every integration
 ```
 
-`[all]` installs the optional integrations. Pick extras instead if you prefer:
+Pick extras to suit:
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `django` | Django 5.0+ | the Django app (a Django project already has it) |
-| `drf` | Django REST Framework | the REST API, monitoring and tools endpoints |
-| `channels` | Django Channels | the WebSocket consumer |
 | `litellm` | `langchain-litellm` | the default model backend (every provider through one dependency) |
-| `crypto` | `cryptography` | provider keys stored encrypted in the database |
+| `django` | Django 5.0+ | the Django app (a Django project already has it) |
+| `drf` | Django REST Framework | the Django app's REST API, monitoring and tools endpoints |
+| `channels` | Django Channels | the Django app's WebSocket consumer |
+| `crypto` | `cryptography` | provider keys your users bring, stored encrypted |
 | `otel` | OpenTelemetry API | the `otel` record sink |
+| `redis` | `redis` | sharing rate limits, run events and replay between processes |
+| `cron` | `croniter` | `cron()` wakes |
 | `postgres` | `langgraph-checkpoint-postgres`, `psycopg` | `CHECKPOINTER = "postgres"` |
-
-Without Django, `llm_kit.core` runs on its own: see [Without Django](guides/without-django.md).
 
 Without `litellm`, touchpoints use LangChain's `init_chat_model`, which needs the provider's own `langchain-*` package (for example `langchain-anthropic`).
 
-## Configure
+Set the provider keys as environment variables (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, …). See [Touchpoints](guides/touchpoints.md) for other key sources.
+
+## Any Python app
+
+```python
+import llm_kit.core
+from llm_kit import agent, agents, touchpoint
+
+llm_kit.core.setup()     # once at start-up; optional settings: the same keys as Django's LLM_KIT
+
+touchpoint(
+    "app.chat",
+    default="anthropic/claude-sonnet-5-5",
+    fallbacks=["gemini/gemini-3.8-flash"],
+)
+agent("app.helper", description="Answers questions.", touchpoint="app.chat", prompt="Be brief.")
+
+result = agents.run("app.helper", "What is LangGraph?", user="u1")
+print(result.text)
+```
+
+A **touchpoint** is one place your code calls a model: its default, fallbacks and who may pick the model. An **agent** runs on a touchpoint, with tools and subagents if you give it some. Every call is recorded with its tokens and cost (to the log by default).
+
+From here:
+
+- [Agents and subagents](guides/agents.md), [Tools](guides/tools.md), [Waking agents](guides/wakes.md): what agents can do.
+- [Outside Django](guides/without-django.md): keep threads, runs and settings in your own database, share state between processes, and serve runs over HTTP (FastAPI shown).
+
+## In a Django project
+
+### Configure
 
 ```python
 # settings.py
@@ -44,7 +77,7 @@ LLM_KIT = {
 }
 ```
 
-## Declare a touchpoint
+### Declare a touchpoint
 
 A touchpoint is one place your code calls a model. Put touchpoints in `<app>/touchpoints.py`; that module is imported at startup.
 
@@ -61,9 +94,7 @@ chat = touchpoint(
 )
 ```
 
-Set the provider keys as environment variables (`ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, …). See [Touchpoints](guides/touchpoints.md) for other key sources.
-
-## Write a graph
+### Write a graph
 
 ```python
 # myapp/graphs.py
@@ -82,7 +113,7 @@ builder.add_edge("model", END)
 
 You don't have to write graphs by hand: an [agent](guides/agents.md) declared with `agent(...)` is a graph too.
 
-## Add the URLs
+### Add the URLs
 
 ```python
 # urls.py
@@ -97,7 +128,7 @@ python manage.py migrate
 python manage.py llm_kit_sync_catalogue     # or --offline to load the bundled snapshot
 ```
 
-## Stream a reply
+### Stream a reply
 
 ```
 curl -N -X POST localhost:8000/llm/stream/ -H 'Content-Type: application/json' \
@@ -115,7 +146,7 @@ data: {"next": [], "interrupts": []}
 
 The SSE views use Django sessions, so the request needs a session cookie and a CSRF token. See [Streaming and APIs](guides/streaming.md) for the payload, the events, the REST API and WebSockets.
 
-## Check your setup
+### Check your setup
 
 ```
 python manage.py check                   # includes llm-kit's system checks

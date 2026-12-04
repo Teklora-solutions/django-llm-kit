@@ -56,7 +56,16 @@ def resolve_tenant(user, *, request=None, scope=None) -> Any:
 
 
 def caller_for(user, tenant: Any = _UNSET) -> Caller:
-    """A caller for ``user``; the tenant comes from ``TENANT_RESOLVER`` unless given."""
+    """A caller for ``user`` (a user, a ``Caller`` or an ``Owner``); the tenant comes from
+    ``TENANT_RESOLVER`` unless given (or the ``Owner``'s)."""
     if isinstance(user, Caller):
         return user
+    from llm_kit.core.threads.access import Owner as CoreOwner
+    from llm_kit.runtime.access import Owner
+
+    if isinstance(user, (Owner, CoreOwner)):
+        owner_tenant = user.tenant if isinstance(user, Owner) else (user.tenant_id or None)
+        user = user.user
+        if tenant is _UNSET:
+            tenant = owner_tenant
     return Caller(user=user, tenant=resolve_tenant(user) if tenant is _UNSET else tenant)

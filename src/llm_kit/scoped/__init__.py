@@ -19,9 +19,26 @@ resolved, and describes it to your UI (``GET llm/api/settings/``, ``{% llm_kit_s
 Who may change a scope's values: ``LLM_KIT["SCOPE_PERMISSIONS"]`` (see ``service.can_edit``).
 """
 
+from llm_kit.core.framework import django_app
 from llm_kit.core.scoped import SCOPES, KeyPolicy, Param, Settable, Setting
-from llm_kit.scoped.registry import definition, definitions, register, unregister
-from llm_kit.scoped.service import NotPermitted, UnknownSetting, can_edit, clear, save, scope_ids, value
+
+if django_app():
+    from llm_kit.scoped.registry import definition, definitions, register, unregister
+    from llm_kit.scoped.service import NotPermitted, UnknownSetting, can_edit, clear, save, scope_ids, value
+else:
+    from llm_kit.core.scoped.api import (
+        NotPermitted,
+        UnknownSetting,
+        can_edit,
+        clear,
+        definition,
+        definitions,
+        register,
+        save,
+        scope_ids,
+        unregister,
+        value,
+    )
 
 __all__ = [
     "SCOPES",

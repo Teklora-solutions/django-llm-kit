@@ -11,6 +11,15 @@ Never syncs during a request: run the command or the scheduled task
 (``llm_kit.tasks.run_catalogue_sync``).
 """
 
+from llm_kit.core.framework import django_app
+
+if not django_app():
+    raise ImportError(
+        'llm_kit.catalogue is the catalogue in the Django app\'s database: add "llm_kit" to INSTALLED_APPS. '
+        "Elsewhere, look models up with llm_kit.core.setup()'s env.lookup(ref) and env.sync_catalogue().",
+        name="llm_kit.catalogue",
+    )
+
 from llm_kit.catalogue.queries import active, get, has_credentials, prices, recent_changes, search
 from llm_kit.catalogue.refresh import apply_override, configured_sources, is_stale, last_synced, sync
 from llm_kit.catalogue.store import DjangoCatalogueStore

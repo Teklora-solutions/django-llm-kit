@@ -1,12 +1,12 @@
 ---
-description: Let tenants and users save their own model choice, parameters and settings, within limits you set in code, and show them in your UI through an API or Django templates.
+description: Let tenants and users save their own model choice, parameters, settings, provider keys and budgets, within limits you set in code; in the Django app, show them through a JSON API or templates.
 ---
 
 # Settings your users manage
 
-Some choices belong to your customers, not to your code. A workspace might pick the model its assistant uses, and a user might turn its temperature down. You decide which settings exist, who may change them, and what values are allowed. llm-kit stores the values, applies them on every call, and describes them to your UI, through a [JSON API](#the-settings-api) or [Django templates](#django-templates).
+Some choices belong to your customers, not to your code. A workspace might pick the model its assistant uses, and a user might turn its temperature down. You decide which settings exist, who may change them, and what values are allowed. llm-kit stores the values and applies them on every call.
 
-Without Django, the same rules apply through `llm_kit.core.scoped.service.Scoped`: saved values, permissions, keys users bring, and budgets. See [Without Django](without-django.md#settings-keys-and-budgets-your-users-manage).
+This works in any Python app: `llm_kit.scoped` reads and saves values, and the `Scoped` service (`llm_kit.core.scoped.service.default_scoped()`) also manages keys and budgets. Outside Django they are kept in memory unless you give it stores (see [Outside Django](without-django.md#settings-keys-and-budgets-your-users-manage)). In a Django project they are kept in the database, and the Django app adds a [JSON API](#the-settings-api), [template tags](#django-templates) and admin pages to show and change them.
 
 ## Scopes
 
@@ -15,8 +15,8 @@ Each saved value belongs to a **scope**. From broadest to narrowest:
 | Scope | Whose | Its id comes from |
 |---|---|---|
 | `platform` | yours: every tenant and user | |
-| `tenant` | a workspace and its members | `TENANT_RESOLVER` ([access control](access.md#users-in-several-tenants)) |
-| `user` | one signed-in user | the request's user |
+| `tenant` | a workspace and its members | the caller's tenant: the `Owner`'s `tenant`, or `TENANT_RESOLVER` in the Django app ([access control](access.md#users-in-several-tenants)) |
+| `user` | one signed-in user | the caller's user (the request's user in the Django app's views) |
 
 A narrower scope's value wins: a user's choice beats their tenant's, which beats the platform's, which beats your code. A client's explicit choice for one request (`{"model": ...}`) still comes first.
 
@@ -42,13 +42,13 @@ support = touchpoint(
 - Only the params you declare can be saved, each checked against its `Param` (`number`, `integer`, `boolean`, `choice`, `text`; `min`, `max`, `choices`).
 - `Resolution.chosen_by` is `"tenant"` or `"user"` when a saved choice was used, and every call records it.
 
-Saved values apply wherever the caller is known: llm-kit's views and WebSocket consumer, `agents.run(user=...)`, and touchpoint calls made inside a running agent. Elsewhere, such as a Celery task or your own view, say who a call is for with `caller=`. It takes a `Caller`, an `Owner` or a user:
+Saved values apply wherever the caller is known: `agents.run(user=...)`, background runs, touchpoint calls made inside a running agent, and the Django app's views and WebSocket consumer. Elsewhere, such as a task or your own route, say who a call is for with `caller=`. It takes a `Caller`, an `Owner` or a user:
 
 ```python
 from llm_kit.tools import caller_for
 
 vectors = search.embed(chunks, caller=caller_for(document.owner, tenant=document.workspace))
-summary = digest.complete(text, caller=request.user)
+summary = digest.complete(text, caller=user)
 ```
 
 Their saved settings, keys and budgets then apply, and the call is recorded with their user and tenant. Passing `config={"configurable": {"__llm_kit_caller": caller}}` does the same. Code that calls a touchpoint with no caller gets your code's settings.
@@ -67,11 +67,13 @@ scoped.register(Setting("support.tone", type="choice", choices=["friendly", "for
 tone = scoped.value("support.tone", caller)   # the user's, else the tenant's, else the platform's, else the default
 ```
 
-`choices` can be a function `fn(owner) -> [...]` when the options depend on who is asking. Register settings in your app's `ready()` or in the module that declares your touchpoints.
+`caller` is anything that says who is asking: an `Owner`, a `Caller` or a user. Save a value with `scoped.save(caller, "user", "support.tone", "formal")` and remove it with `scoped.clear(...)`; `scoped.can_edit(caller, scope)` says whether they may.
+
+`choices` can be a function `fn(owner) -> [...]` when the options depend on who is asking. Register settings at start-up, in the module that declares your touchpoints (or your Django app's `ready()`).
 
 ## Bring your own key
 
-Tenants and users can store their own provider keys, so their calls bill their provider account rather than yours. Turn it on for the scopes you want:
+Tenants and users can store their own provider keys, so their calls bill their provider account rather than yours. Turn it on for the scopes you want, in `LLM_KIT` (or `llm_kit.core.setup({...})` outside Django):
 
 ```python
 LLM_KIT = {
@@ -95,9 +97,21 @@ from llm_kit import KeyPolicy, Settable, touchpoint
 touchpoint("support.chat", default="anthropic/claude-sonnet-5-5", settable=Settable(keys=KeyPolicy.OWN_ONLY))
 ```
 
-Every call records whose key it used (`LLMCall.key_owner`: `platform`, `tenant` or `user`), for billing and for the monitoring filters. Calls without a caller, and callers whose tenant brought nothing, use your keys unless the policy is `OWN_ONLY`. Local models (Ollama and other keyless providers) need no key under any policy.
+Every call records whose key it used (`key_owner`: `platform`, `tenant` or `user`), for billing and for the monitoring filters. Calls without a caller, and callers whose tenant brought nothing, use your keys unless the policy is `OWN_ONLY`. Local models (Ollama and other keyless providers) need no key under any policy.
 
-Stored keys are encrypted (`ENCRYPTION_KEYS`), like your own `ProviderKey` rows, and are never returned: the API shows a fingerprint (`…3456 1a2b3c4d`).
+Stored keys are encrypted (`ENCRYPTION_KEYS`; the `[crypto]` extra) and are never returned, only a fingerprint (`…3456 1a2b3c4d`). In code:
+
+```python
+from llm_kit.core.scoped.service import default_scoped
+
+keys = default_scoped()
+keys.add_key(caller, "tenant", "anthropic", secret, label="production", verify=True)   # KeyRefused if the provider refuses it
+keys.list_keys(caller, "tenant")
+keys.test_key(caller, "tenant", key_id)
+keys.remove_key(caller, "tenant", key_id)
+```
+
+The Django app's API does the same over HTTP:
 
 ```
 GET    llm/api/keys/?scope=tenant     {"scope", "editable", "providers": ["anthropic", "openai"], "keys": [{"id", "provider", "label", "fingerprint", "active", "created_at", "works", "checked_at", "check_error"}]}
@@ -105,16 +119,16 @@ POST   llm/api/keys/                  {"scope": "tenant", "provider": "anthropic
 DELETE llm/api/keys/<id>/?scope=tenant
 ```
 
-Each key can be tested with one tiny call: a few tokens on the cheapest model your touchpoints use for that provider, sent with that key alone. The result is stored on the key (`works`, `checked_at`, `check_error`). A rate limit or quota error still counts as working, because the provider accepted the key.
+Each key can be tested with one tiny call (`test_key`, or `verify=True` when adding it): a few tokens on the cheapest model your touchpoints use for that provider, sent with that key alone. The result is stored on the key (`works`, `checked_at`, `check_error`). A rate limit or quota error still counts as working, because the provider accepted the key. In the Django app's API:
 
 ```
 POST   llm/api/keys/<id>/test/?scope=tenant
 POST   llm/api/keys/   {..., "verify": true}     # test first; a refused key isn't saved (400)
 ```
 
-The keys template has a **Test** button per key and a "Check it works first" box, on by default. Your admins can test any keys with the **Test the selected keys** action in the Django admin.
+Anyone in the scope can list its keys. Adding and removing keys follows `SCOPE_PERMISSIONS`, as for settings.
 
-`providers` lists the providers your touchpoints call, to fill a dropdown. Anyone in the scope can list its keys. Adding and removing keys follows `SCOPE_PERMISSIONS`, as for settings. The model options in `llm/api/settings/` count the keys the asker brought.
+With Django, the keys template has a **Test** button per key and a "Check it works first" box, on by default, and your admins can test any keys with the **Test the selected keys** action in the admin. The API's `providers` lists the providers your touchpoints call, to fill a dropdown, and the model options in `llm/api/settings/` count the keys the asker brought.
 
 ## Budgets
 
@@ -139,7 +153,18 @@ LLM_KIT = {
 
 A budget has a period, an amount in USD, an optional touchpoint (blank means all of them), and `counts`. Set `counts` to `"platform_keys"` to leave out calls made with keys the tenant or user [brought](#bring-your-own-key), so a plan limit covers only what you pay for. Periods are `day`, `week` (from Monday) and `month` in your time zone, or your own as `{"name": "dotted.path:fn(now) -> start"}`. Only the periods listed in `BUDGET_PERIODS` can be used. No one can set budgets until `BUDGET_EDITORS` says who.
 
-Before every call (`model()`, `complete()`, `embed()`), each budget that applies to the caller is checked against a running total, without a database query per call (see [budgets](agents.md#budgets) for how the total is kept). Once a budget is used up, the call raises `BudgetExceeded`, for example "The workspace budget of $50 is used up ($50.12 spent this month).", and an agent stops with `stopped="budget"`. Your admins can set any tenant's or user's budget under **Scoped budgets** in the Django admin.
+Before every call (`model()`, `complete()`, `embed()`), each budget that applies to the caller is checked against a running total, without a database query per call (see [budgets](agents.md#budgets) for how the total is kept). Once a budget is used up, the call raises `BudgetExceeded`, for example "The workspace budget of $50 is used up ($50.12 spent this month).", and an agent stops with `stopped="budget"`.
+
+In code, set and read them on the `Scoped` service:
+
+```python
+budgets = default_scoped()
+budgets.set_budget(caller, "member", "day", "2")            # touchpoint=, counts="platform_keys", member=
+budgets.list_budgets(caller, "tenant")                      # with spent, remaining and resets_at
+budgets.remove_budget(caller, "member", "day")
+```
+
+With Django, your admins can set any tenant's or user's budget under **Scoped budgets** in the admin, and the API does the same over HTTP:
 
 ```
 GET    llm/api/budgets/?scope=tenant
@@ -147,7 +172,7 @@ PUT    llm/api/budgets/   {"scope": "member", "period": "day", "amount": "2", "t
 DELETE llm/api/budgets/   {"scope": "member", "period": "day"}
 ```
 
-`GET` returns what a UI needs to show "$3.10 of $10 this month":
+The API's `GET` returns what a UI needs to show "$3.10 of $10 this month":
 
 ```json
 {"scope": "tenant", "periods": ["day", "month"], "editable": false,
@@ -159,17 +184,17 @@ The budget belongs to the requester's own tenant or user, unless a platform admi
 
 ### One member's budget
 
-A tenant's managers can give one member a budget of their own, which replaces the all-members budget for that member: `PUT llm/api/budgets/ {"scope": "member", "member": <user id>, "period": "day", "amount": "10"}`. llm-kit has to know who belongs to a tenant, so say how to find out:
+A tenant's managers can give one member a budget of their own, which replaces the all-members budget for that member: `set_budget(caller, "member", "day", "10", member=user_id)`, or `PUT llm/api/budgets/ {"scope": "member", "member": <user id>, "period": "day", "amount": "10"}` in the Django app. llm-kit has to know who belongs to a tenant, so say how to find out:
 
 ```python
 LLM_KIT = {"TENANT_MEMBERS": "myapp.tenancy:member_ids"}   # fn(tenant_id) -> users or user ids
 ```
 
-`GET llm/api/budgets/?scope=member` then also returns `members` (ids, for a picker) and `member_budgets`. The budgets template shows members' own budgets and a "For" picker. Without `TENANT_MEMBERS`, only platform admins can set one member's budget.
+`GET llm/api/budgets/?scope=member` then also returns `members` (ids, for a picker) and `member_budgets` (`member_overrides(caller)` in code). The budgets template shows members' own budgets and a "For" picker. Without `TENANT_MEMBERS`, only platform admins can set one member's budget.
 
 ## Managing other tenants and users
 
-Platform admins (those who may change the `platform` scope) may change every scope. Add `scope_id` to manage a given tenant's or user's settings, keys or budgets from your own staff pages:
+Platform admins (those who may change the `platform` scope) may change every scope. In code, `default_scoped().target(admin, "tenant", 42)` stands for that tenant: pass it as the caller. In the Django app, add `scope_id` to manage a given tenant's or user's settings, keys or budgets from your own staff pages:
 
 ```
 GET  llm/api/settings/?scope=tenant&scope_id=42
@@ -193,7 +218,7 @@ LLM_KIT = {"SCOPE_PERMISSIONS": {"tenant": "myapp.permissions:manages_workspace"
 
 Without a function, the defaults are:
 
-- `platform`: users with the `llm_kit.change_scopedsetting` permission (superusers have it). They may change every other scope too.
+- `platform`: owners with `staff=True` outside Django; in the Django app, users with the `llm_kit.change_scopedsetting` permission (superusers have it). They may change every other scope too.
 - `tenant`: nobody. Say who manages a workspace before tenants can save anything.
 - `user`: the user themselves.
 
@@ -201,7 +226,7 @@ A setting can also limit its own scopes (`scopes=("user",)`), so even a tenant m
 
 ## The settings API
 
-Include `llm_kit.transport.api.urls` (see [streaming and APIs](streaming.md)), then:
+The JSON API is the Django app's. Include `llm_kit.transport.api.urls` (see [streaming and APIs](streaming.md)), then:
 
 ```
 GET    llm/api/settings/?scope=user[&touchpoint=support.chat]

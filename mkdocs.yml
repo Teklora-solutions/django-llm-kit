@@ -77,7 +77,7 @@ nav:
       - Settings your users manage: guides/settings.md
       - Testing: guides/testing.md
       - Deployment: guides/deployment.md
-      - Without Django: guides/without-django.md
+      - Outside Django: guides/without-django.md
   - Reference:
       - Settings: reference/settings.md
       - Management commands: reference/commands.md

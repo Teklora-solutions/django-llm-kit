@@ -347,7 +347,7 @@ class Scoped:
             "scope": scope,
             "touchpoint": budget["touchpoint"],
             "period": budget["period"],
-            "amount": str(amount.normalize()),
+            "amount": format(amount.normalize(), "f"),  # "500", not "5E+2"
             "counts": budget["counts"],
             "spent": str(spent.quantize(Decimal("0.0001"))),
             "remaining": str(max(amount - spent, Decimal(0)).quantize(Decimal("0.0001"))),

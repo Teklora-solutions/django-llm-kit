@@ -8,9 +8,11 @@ A touchpoint can make media as well as text: images, video, speech, transcripts,
 
 - **Keys:** your platform keys, a tenant's or a user's keys, and keyless providers.
 - **Resilience:** rate limits, retry waits and fallbacks to other models and providers.
-- **Records and budgets:** an `LLMCall` row for each attempt, with what it made and what it cost. That cost counts towards the touchpoint's, tenant's, user's and request's budgets.
+- **Records and budgets:** a [recorded call](observability.md) for each attempt, with what it made and what it cost. That cost counts towards the touchpoint's, tenant's, user's and request's budgets.
 
 LiteLLM makes it for every provider it supports (OpenAI, Google, fal, Replicate, Runway, xAI, ElevenLabs, Bedrock and many more). Any other provider plugs in through [your own backend](#your-own-backend).
+
+Media works in any Python app. Settings named here are `LLM_KIT` keys: `LLM_KIT = {...}` in a Django project's settings, `llm_kit.core.setup({...})` elsewhere (see [Outside Django](without-django.md#set-up)).
 
 ```python
 from llm_kit import touchpoint
@@ -23,7 +25,15 @@ covers = touchpoint(
 )
 
 result = covers.generate("image", prompt="A lighthouse at dawn, watercolour", n=2)
-names = result.save()                 # into Django storage; returns the saved names
+names = result.save()                 # into the default storage; returns the saved names
+```
+
+`save()` needs somewhere to put the media. With Django it is the `STORAGES` alias `MEDIA_STORAGE` names. Elsewhere, install one at start-up, or pass `storage=` to `save()`:
+
+```python
+from llm_kit.core.media import FileStorage, set_default_storage
+
+set_default_storage(FileStorage("/srv/media"))
 ```
 
 ## Calls
@@ -32,7 +42,7 @@ names = result.save()                 # into Django storage; returns the saved n
 
 `generate()` takes the same options as `complete()` and `embed()`:
 
-- `requested=`: a model the caller asked for, checked against the touchpoint's [choice policy](touchpoints.md#who-picks-the-model).
+- `requested=`: a model the caller asked for, checked against the touchpoint's [choice policy](touchpoints.md#who-chooses-the-model).
 - `config=`, `caller=`: who the call is for (their keys, saved settings and budgets).
 - `retry=`, `fallbacks=False`: how long a short rate limit is waited out, and whether fallbacks are used.
 - `params={...}`: given to the provider as they are.
@@ -131,6 +141,8 @@ audio.first.save(name="greetings/welcome.mp3")
 ## Transcription
 
 ```python
+from pathlib import Path
+
 notes = touchpoint(
     "media.notes",
     default="openai/gpt-4o-transcribe",
@@ -138,7 +150,7 @@ notes = touchpoint(
     requires={"kind": "transcription"},
 )
 
-result = notes.transcribe(request.FILES["audio"], language="en")
+result = notes.transcribe(Path("call.wav"), language="en")
 result.text
 
 timed = notes.transcribe(clip, timestamps=["word", "segment"], requested="openai/whisper-1")
@@ -162,8 +174,8 @@ clips = touchpoint(
     requires={"kind": "video"},
 )
 
-run = clips.start_video("Waves on a rocky shore at dusk", seconds=8, size="1280x720", user=request.user)
-# returns at once: a BackgroundRun (kind="media") to watch, cancel or wait for
+run = clips.start_video("Waves on a rocky shore at dusk", seconds=8, size="1280x720", user=user)
+# returns at once: a background run (kind="media") to watch, cancel or wait for
 
 result = clips.video("A paper boat on a stream", image=first_frame)   # waits (MEDIA_JOB_WAIT)
 ```
@@ -175,19 +187,24 @@ result = clips.video("A paper boat on a stream", image=first_frame)   # waits (M
 
 ## Background jobs
 
-`tp.start_video(...)`, or `tp.start(kind, *, owner=None, user=None, tenant=None, requested=None, wait=None, params=None, **request)` for any kind, saves a `BackgroundRun` with `kind="media"` and returns it at once. It runs where [background runs](streaming.md#background-runs) run (`RUN_EXECUTOR`: a thread, Celery, Django-Q2 or your own) and has what they have:
+`tp.start_video(...)`, or `tp.start(kind, *, owner=None, user=None, tenant=None, requested=None, wait=None, params=None, **request)` for any kind, starts a background run with `kind="media"` on the default `Background` and returns it at once. It runs where [background runs](streaming.md#background-runs) run (`RUN_EXECUTOR`: a thread by default, or your own; with Django also Celery or Django-Q2) and has what they have:
 
 - **Before it starts:** a caller over budget, a model they may not use or a missing key is refused when you call `start`, before anything is saved. It acts for its owner: their keys, saved settings and budgets.
-- **Watching:** `background.watch(run)`, `GET llm/runs/<id>/watch/`, and the WebSocket `watch` message. A watcher gets these events:
+- **Watching:** `background.watch(run)` (`from llm_kit import background`). A watcher gets these events:
     - `progress`: first `{"status": "submitted", "job": ...}`, then the provider's `status` and `progress`;
     - `media`: the result;
     - `status`: the run's final status.
-- **Cancelling:** `run.cancel()` from any process. The provider's job is cancelled too when the backend can do that.
-- **Listing:** `GET llm/api/runs/?kind=media`.
+- **Cancelling:** `background.cancel(run)`. The provider's job is cancelled too when the backend can do that.
 - **Lost runs:** detected as for other background runs.
-- **When it ends:** the `run_finished` signal fires, and so does `llm_kit.media.signals.media_job_finished` (`run`, `status`, `result`, `error`). Use them to tell your users (a push, an email) or call your own webhooks.
+- **When it ends:** you hear about it, to tell your users (a push, an email) or call your own webhooks. Outside Django, through the functions you give `Background(on_finished=[...])` (`run.kind == "media"`); with Django, through the signals below.
 
-When the job is done, its media are saved to storage (`MEDIA_STORAGE`, as `MEDIA_PATH/jobs/<run id>/1.mp4`). `run.result` has their `name` and `url`, plus the `text`, `units`, `cost`, `model` and the provider's `job` id. While the job runs, `run.result["job"]` already has that id.
+With Django, the run is a saved `BackgroundRun`, and there is more:
+
+- `run.cancel()` works from any process.
+- Watch it over HTTP with `GET llm/runs/<id>/watch/` or the WebSocket `watch` message, and list jobs with `GET llm/api/runs/?kind=media`. Elsewhere, serve `watch` yourself (see [Streaming to a client](without-django.md#streaming-to-a-client)).
+- When it ends, the `run_finished` signal fires, and so does `llm_kit.media.signals.media_job_finished` (`run`, `status`, `result`, `error`).
+
+When the job is done, its media are saved to the default storage (see [Media in and out](#media-in-and-out)), as `MEDIA_PATH/jobs/<run id>/1.mp4`. `run.result` has their `name` and `url`, plus the `text`, `units`, `cost`, `model` and the provider's `job` id. While the job runs, `run.result["job"]` already has that id.
 
 A job waits up to `MEDIA_BACKGROUND_WAIT` seconds (3,600; per job `wait=`). Past that it ends as `error` and keeps the job id: the provider may still finish it.
 
@@ -195,7 +212,7 @@ A media job has no thread. The rules for who may watch, list or cancel it are th
 
 Media given to a job (an image to animate) is kept with the run until it runs, up to 25 MB. Pass a URL for anything larger.
 
-Without Django, background jobs and webhooks run on the core `Background`: see [Without Django](without-django.md#media-in-the-background).
+With several processes outside Django, the `Background` needs shared stores (see [Background runs](without-django.md#background-runs)).
 
 ## Webhooks
 
@@ -214,7 +231,12 @@ LLM_KIT = {
 }
 ```
 
-The route is `POST llm/media/webhooks/<provider>/`, included with `llm_kit.transport.sse.urls`. Each provider's entry has these keys:
+Each provider needs a route that receives its webhooks:
+
+- **With Django** the route is `POST llm/media/webhooks/<provider>/`, included with `llm_kit.transport.sse.urls`.
+- **Elsewhere**, add a route of your own that calls `llm_kit.core.media.webhooks.receive(provider, request)` and answers with the HTTP status it returns (see [Media in the background](without-django.md#media-in-the-background)).
+
+Each provider's entry has these keys:
 
 | Key | What it is |
 |---|---|
@@ -245,7 +267,7 @@ What happens to a webhook:
     - a webhook that fails its check gets 401;
     - one for a provider without an entry gets 404;
     - one for no running job gets 202 and changes nothing.
-- **System checks:**
+- **System checks** (Django):
     - `llm_kit.E003` reports an entry that needs a secret and has none;
     - `llm_kit.W004` reports a `param` without `MEDIA_WEBHOOK_URL`;
     - `llm_kit.W005` reports a `param` for a provider the media backend can't send the URL to (fal and Replicate through LiteLLM).
@@ -255,7 +277,7 @@ What happens to a webhook:
 ```python
 reader = touchpoint("media.reader", default="mistral/mistral-ocr-latest", requires={"kind": "ocr"})
 
-doc = reader.ocr(request.FILES["invoice"])
+doc = reader.ocr(Path("invoice.pdf"))
 doc.text                      # the whole document, in Markdown
 doc.pages                     # [{"index": 0, "markdown": "..."}, ...]
 ```
@@ -309,10 +331,12 @@ Some media takes minutes: you submit a job, check on it until it's done, then fe
 |---|---|
 | `read()`, `await aread()` | all of it, in memory |
 | `chunks()` | it in pieces, without loading it all |
-| `save(storage=None, name=None)`, `await asave(...)` | streams it into Django storage. `storage` defaults to `STORAGES[MEDIA_STORAGE]`, and `name` to a fresh name under `MEDIA_PATH` (`llm_kit/media/`). Returns the saved name |
+| `save(storage=None, name=None)`, `await asave(...)` | streams it into a storage. `storage` defaults to the default storage (with Django, `STORAGES[MEDIA_STORAGE]`; elsewhere what `set_default_storage` installed), and `name` to a fresh name under `MEDIA_PATH` (`llm_kit/media/`). Returns the saved name |
 | `to_json()` | its type, name, URL and details, never its bytes |
 
 `MediaResult.save(storage, name)` saves each piece (`name-1.png`, `name-2.png`, ...).
+
+A storage is anything with `save(name, file) -> name`: a Django storage, `FileStorage(root)` from `llm_kit.core.media`, or your own wrapper around S3. `set_default_storage` also takes a function that returns the storage each time.
 
 - A download is spooled to a temporary file past 8 MB, so a large video isn't held in memory.
 - Provider URLs often expire after an hour, so save what you want to keep.
@@ -321,7 +345,7 @@ Some media takes minutes: you submit a job, check on it until it's done, then fe
 
 ## Records and prices
 
-Each attempt is an `LLMCall` row:
+Each attempt is a [recorded call](observability.md) (with Django, an `LLMCall` row):
 
 - `kind` is the media kind.
 - `units` says what it was billed by: `images`, `size`, `input_images`, `input_seconds` (audio heard), `output_seconds` (audio or video made), `resolution`, `characters`, `videos`, `pages`, and image or audio tokens.
@@ -361,7 +385,7 @@ Methods without an async version run on a thread in async calls. Return `MediaRe
 
 Anything a provider sells can go through a touchpoint: music, 3D models, sound effects, upscaling. A kind of your own takes four steps.
 
-**1. Register the kind** once at startup, for example in your app's `touchpoints.py`:
+**1. Register the kind** once at start-up, in a module your app imports (with Django, your app's `touchpoints.py` is one):
 
 ```python
 from llm_kit.media import MediaKind, register_kind
@@ -407,7 +431,7 @@ class AcmeMusic:
 
 A kind that answers at once implements `generate(kind, request, **params)` instead of `submit`/`poll`. Add `agenerate`/`asubmit`/`apoll` for a native async client; without them, async calls run your methods on a thread.
 
-**3. Tell the catalogue about the model**, if it isn't there already. Add a catalogue override in the admin (or `CatalogueOverride`) for `acme/song-2`, with `{"kind": "music", "price_units": {"output_cost_per_second": "0.002"}}`. Then `requires={"kind": "music"}` accepts it, and its calls are priced when the backend doesn't report a cost.
+**3. Tell the catalogue about the model**, if it isn't there already. With Django, add a catalogue override in the admin (or `CatalogueOverride`) for `acme/song-2`, with `{"kind": "music", "price_units": {"output_cost_per_second": "0.002"}}`. Then `requires={"kind": "music"}` accepts it, and its calls are priced when the backend doesn't report a cost. Outside Django there are no catalogue overrides: a model the catalogue doesn't list can't be checked against `requires`, and its calls are priced only when the backend reports a cost.
 
 **4. Declare a touchpoint and use it:**
 
@@ -421,7 +445,7 @@ songs = touchpoint(
 )
 
 result = songs.generate("music", prompt="Upbeat jingle for a bakery", seconds=15)   # waits
-run = songs.start("music", prompt="Upbeat jingle for a bakery", seconds=15, user=request.user)  # background
+run = songs.start("music", prompt="Upbeat jingle for a bakery", seconds=15, user=user)  # background
 ```
 
 It gets the same keys, rate limits, fallbacks, refusals, records, prices, budgets, background jobs and [webhooks](#webhooks) as the built-in kinds. A provider's keys come from the usual places (`CREDENTIALS`, stored keys, `ACME_API_KEY`), and a tenant's or user's own keys work too.

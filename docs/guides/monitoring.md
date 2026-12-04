@@ -1,8 +1,10 @@
 ---
-description: Monitoring functions, JSON endpoints, an admin dashboard, a per-provider circuit breaker, alert rules, health checks, Prometheus metrics and data retention.
+description: A per-provider circuit breaker in any Python app, and in the Django app monitoring functions, JSON endpoints, an admin dashboard, alert rules, health checks, Prometheus metrics and data retention.
 ---
 
 # Monitoring
+
+The [circuit breaker](#circuit-breaker) works in any Python app. Everything else on this page is the Django app's: it reads the calls and runs recorded in the database (the `"database"` record sink). Outside Django, calls are recorded to the sinks you choose (`RECORD_SINKS`, such as `"log"` and `"otel"`, or your own; see [Recording](without-django.md#recording)), and you monitor them with the tools those feed.
 
 ## Query functions
 
@@ -44,11 +46,14 @@ Staff only, unless `MONITORING_PERMISSION` names a DRF permission class.
 
 Each provider's circuit opens after repeated retryable errors (5 in 60 s by default), or at once on an exhausted quota (for 15 minutes). While it's open, touchpoint resolution moves that provider's models behind healthy fallbacks. After the cooldown, one call is let through to test it.
 
-State is shared through Django's cache, so use Redis or Memcached when you run several workers; with the local-memory cache each process has its own circuits.
-
 ```python
 LLM_KIT = {"CIRCUIT_BREAKER": {"failures": 5, "window": 60, "cooldown": 60, "quota_cooldown": 900}}
 ```
+
+Outside Django, pass the same keys to `llm_kit.core.setup({...})`. Each process has its own circuits unless they share state:
+
+- In a Django project, state is kept in Django's cache, so use Redis or Memcached when you run several workers; with the local-memory cache each process has its own circuits.
+- Elsewhere, give `setup(breaker_store=...)` a shared store (see [Several processes](without-django.md#several-processes)).
 
 ## Alerts
 

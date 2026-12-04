@@ -45,6 +45,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Changed
 
+- `llm_kit.agents`, `llm_kit.tools`, `llm_kit.wakes`, `llm_kit.scoped` and `llm_kit.background` now import and work in any Python app, on `llm_kit.core`'s engines (set up with `llm_kit.core.setup()`), so the same code runs in Django and elsewhere. In a Django project they are unchanged. Outside Django, `agents.run`/`start` take a user id (or `caller=`), and the names only the Django app has (`wakes.on_save`, `tools.expose`, `background.run_finished`, `import llm_kit.catalogue`...) raise an `ImportError` that says so. The docs now lead with any Python app and label the Django app's parts.
 - Django moved to the new `django` extra (also in `all`). A Django project already has Django, so nothing changes there. `asgiref` is now a direct dependency.
 - `RECORD_SINKS` defaults to `None`: `["database", "log"]` under the Django app, as before, and `["log"]` without it.
 - The Standard Webhooks and HMAC checks moved from `llm_kit.media.webhooks` to `llm_kit.runtime.webhooks`, shared by media jobs and wakes. The old names still import.
@@ -52,6 +53,9 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- A budget of 500 is listed as `"500"`, not `"5E+2"`.
+- `MODEL_BACKEND` may be the factory function itself, not only a dotted path.
+- In Django, `llm_kit.tools.caller_for` (and `for_user`, `entries_for`) take an `Owner`, and `llm_kit.tools.set_permission_check` is exported there too.
 - A hand-written tool (`tools.register`) no longer drops the run's callback handlers. Before, models the tool called were invisible to the project's own handlers (`run.add_callback(...)`, tracers). Only llm-kit's recorder is left out, so the tool call is still recorded once ([#55](https://github.com/Teklora-solutions/django-llm-kit/issues/55)).
 
 ## [0.3.0] - 2026-11-17

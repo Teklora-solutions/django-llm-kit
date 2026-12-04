@@ -4,6 +4,8 @@ description: The llm_kit management commands, their options and exit codes.
 
 # Management commands
 
+These are the Django app's (`python manage.py <command>`). Outside Django the same work is a call: `env.sync_catalogue()` for the catalogue, `wakes.tick()` for the wake ticker (see [Outside Django](../guides/without-django.md)).
+
 | Command | What it does |
 |---|---|
 | `llm_kit_sync_catalogue [--offline] [--force] [--source NAME]…` | Refresh the [model catalogue](../guides/catalogue.md). `--offline` loads the bundled snapshot; `--force` ignores ETags; `--source` limits the sources (repeatable). |

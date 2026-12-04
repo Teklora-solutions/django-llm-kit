@@ -1,6 +1,12 @@
-# Without Django
+---
+description: Use llm-kit in a script, a worker, FastAPI or another framework: set-up, your own stores, several processes, and serving runs over HTTP.
+---
 
-The engine is in `llm_kit.core`, and none of it imports Django: touchpoints, agents and subagents, structured output, retries and fallbacks, media, recording and checkpointer routing. You can use it in a script, a worker, or another web framework.
+# Outside Django
+
+The public packages (`llm_kit.agents`, `tools`, `wakes`, `scoped`, `background`, `media`) work in any Python app, and the guides' examples run as they are. In a Django project the Django app sets them up and keeps their state in your database. This page is the same set-up done another way: start-up, where state is kept, several processes, and HTTP routes.
+
+All of it is in `llm_kit.core`, which never imports Django. A name that only the Django app has (`wakes.on_save`, `tools.expose`, `llm_kit.catalogue`...) raises an `ImportError` that says so.
 
 ## Install
 
@@ -13,7 +19,7 @@ Django is in the `[django]` extra (and in `[all]`). A Django project already has
 
 ## Set up
 
-One call at start-up does what the Django app does when it starts:
+One call at start-up does what the Django app does when it starts. Import the modules that declare your touchpoints, agents, tools and wakes yourself (the Django app finds `touchpoints.py`, `agents.py` and the rest in each app):
 
 ```python
 import llm_kit.core
@@ -60,14 +66,13 @@ Each store is a small interface. The Django app's versions, on its cache and dat
 ## Touchpoints and agents
 
 ```python
-from llm_kit.core.agents import agent, arun, run
-from llm_kit.core.touchpoints import touchpoint
+from llm_kit import agent, agents, touchpoint
 
 cheap = touchpoint("app.cheap", default="openai/gpt-4o-mini", fallbacks=["anthropic/claude-haiku-5-5"])
 reply = cheap.model().invoke("Say hello.")
 
 agent("app.helper", description="Answers briefly.", touchpoint="app.cheap", tools=[my_tool], prompt="Be brief.")
-result = run("app.helper", "What is 2 + 2?")
+result = agents.run("app.helper", "What is 2 + 2?", user=user_id)
 print(result.text)
 ```
 
@@ -83,7 +88,7 @@ The tool catalogue works as the Django app's: tools behind permissions, and each
 import functools
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from llm_kit.core import tools
+from llm_kit import tools
 from llm_kit.core.threads import Owner
 
 @functools.partial(tools.register, permission="crm.view_lead", category="crm",
@@ -97,7 +102,7 @@ def lead_score(lead_id: int, config: RunnableConfig) -> str:
 tools.set_permission_check(lambda user, permission: permission in roles_of(user))
 
 agent("crm.helper", ..., tools=tools.select(categories=["crm"]))      # or tools=["lead_score"]
-run("crm.helper", "How warm is lead 7?", caller=Owner(user=user_id, tenant=org_id))
+agents.run("crm.helper", "How warm is lead 7?", user=user_id, tenant=org_id)
 llm.bind_tools(tools.for_user(Owner(user=user_id, tenant=org_id)))    # outside an agent
 ```
 
@@ -107,7 +112,7 @@ The permissions are the Django app's. A named permission is checked with the use
 - `tools.PUBLIC`: anyone, including visitors and runs with no user.
 - A function that takes the user.
 
-Tools that aren't bound to a caller (`tools.all_tools()`, for a `ToolNode` built once) check the run's caller on every call. Pass `caller=` to `run()`/`arun()`, or put it in the config with `with_caller(config, owner)`. The catalogue is a `ToolCatalogue`. A framework adds its own tools through `sources`, as the Django app adds tools built from your models.
+Tools that aren't bound to a caller (`tools.all_tools()`, for a `ToolNode` built once) check the run's caller on every call. Pass `user=`/`tenant=` (or `caller=`, an `Owner`) to `agents.run()`, or put it in the config with `with_caller(config, owner)`. The catalogue is a `ToolCatalogue`. A framework adds its own tools through `sources`, as the Django app adds tools built from your models.
 
 ## Threads
 
@@ -133,9 +138,13 @@ The rules are the Django app's: with `REQUIRE_AUTH` (the default) only signed-in
 Runs that keep going without the request that started them, that their owner can watch or cancel:
 
 ```python
+from llm_kit import agents, background
 from llm_kit.core.background import Background
 
 runs = Background(graphs=registry, threads=threads.store, on_finished=[notify])
+background.set_default_background(runs)     # what agents.start, background.*, wakes and media jobs use
+
+run = agents.start("support", "Audit last month's invoices", user=user_id)   # on a new thread
 
 run = runs.start(thread, {"message": "Audit last month's invoices"}, me)   # RunBusy if one is running
 run = runs.start(thread, {"message": "And March"}, me, queue=True)         # or wait its turn
@@ -210,26 +219,24 @@ def respond(reply):
 Agents that start work on their own: *when this happens, give this agent this task*. Declare wakes as in the [wakes guide](wakes.md); a `Wakes` engine fires them as background runs:
 
 ```python
-from llm_kit.core import wakes
-from llm_kit.core.wakes import after, cron, every
+from llm_kit import wakes
 
-wakes.wake("billing.morning", agent="billing.clerk", when=cron("0 9 * * mon-fri"),
+wakes.wake("billing.morning", agent="billing.clerk", when=wakes.cron("0 9 * * mon-fri"),
            task="Chase invoices overdue by more than a week.", act_as=bot_user_id, limit="1/h")
-wakes.wake("billing.review", agent="billing.manager", when=after(wake="billing.morning"),
+wakes.wake("billing.review", agent="billing.manager", when=wakes.after(wake="billing.morning"),
            task="Review what the clerk did: {data[summary]}", budget=2)
 
-engine = wakes.Wakes(background=runs, threads=threads, on_paused=[alert])
-wakes.set_default_wakes(engine)        # where sources fire
+wakes.set_default_wakes(wakes.Wakes(background=runs, threads=threads, on_paused=[alert]))
 
-engine.tick()                          # every minute (cron, a scheduler, a loop): schedules and polls
-engine.fire("billing.inbox", {"text": text}, key=message_id)   # from a queue consumer, a webhook route
+wakes.tick()                           # every minute (cron, a scheduler, a loop): schedules and polls
+wakes.fire("billing.inbox", {"text": text}, key=message_id)   # from a queue consumer, a webhook route
 ```
 
-Everything the Django app does applies: keys that drop repeats, standing threads per wake and user, `busy="queue"` / `"skip"`, never starting over an unanswered question, `for_each` fan-out, `limit`, a daily `budget` (from recorded spend: calls of woken runs are tagged with the wake), `WAKE_MAX_DEPTH`, and pausing after `WAKE_PAUSE_AFTER` failures in a row (`engine.resume(name)` switches it back on). `act_as` is a user id here (the Django app looks up a username). Naive datetimes and `cron()` without `tz=` are UTC unless you call `wakes.set_default_timezone(...)`.
+Everything the Django app does applies: keys that drop repeats, standing threads per wake and user, `busy="queue"` / `"skip"`, never starting over an unanswered question, `for_each` fan-out, `limit`, a daily `budget` (from recorded spend: calls of woken runs are tagged with the wake), `WAKE_MAX_DEPTH`, and pausing after `WAKE_PAUSE_AFTER` failures in a row (`wakes.resume(name)` switches it back on). `act_as` is a user id here (the Django app looks up a username). Naive datetimes and `cron()` without `tz=` are UTC unless you call `wakes.set_default_timezone(...)`.
 
 Events and state are kept in memory. For several processes (or tickers), give `Wakes` a shared `WakeStore`: an event log whose non-empty `key` is unique per wake, and a state per wake whose `update_state(name, expect={...}, ...)` changes it only if the `expect` fields still hold. That compare-and-set is how two tickers never fire the same slot. The `WakeLog` and `WakeState` models and `llm_kit.wakes.fire.DjangoWakeStore` show how.
 
-Model, signal and webhook sources (`on_save`, `on_delete`, `on_signal`, `on_webhook`) are the Django app's; elsewhere, call `engine.fire` from your own hooks or write a `Source`.
+Model, signal and webhook sources (`on_save`, `on_delete`, `on_signal`, `on_webhook`) are the Django app's; elsewhere, call `wakes.fire` from your own hooks or write a `Source`.
 
 ## Settings, keys and budgets your users manage
 
