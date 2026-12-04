@@ -6,6 +6,8 @@ description: Let tenants and users save their own model choice, parameters and s
 
 Some choices belong to your customers, not to your code. A workspace might pick the model its assistant uses, and a user might turn its temperature down. You decide which settings exist, who may change them, and what values are allowed. llm-kit stores the values, applies them on every call, and describes them to your UI, through a [JSON API](#the-settings-api) or [Django templates](#django-templates).
 
+Without Django, the same rules apply through `llm_kit.core.scoped.service.Scoped`: saved values, permissions, keys users bring, and budgets. See [Without Django](without-django.md#settings-keys-and-budgets-your-users-manage).
+
 ## Scopes
 
 Each saved value belongs to a **scope**. From broadest to narrowest:

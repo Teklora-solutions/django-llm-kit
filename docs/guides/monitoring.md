@@ -6,7 +6,7 @@ description: Monitoring functions, JSON endpoints, an admin dashboard, a per-pro
 
 ## Query functions
 
-Build your own dashboard on the same functions the admin uses. Each returns plain data and takes the same filters: `period` (`"24h"`, `"7d"`…) or `since`/`until`, plus `touchpoint`, `model`, `provider`, `user`, `tenant`, `graph`, `agent`, `status`, `chosen_by`.
+Build your own dashboard on the same functions the admin uses. Each returns plain data and takes the same filters: `period` (`"24h"`, `"7d"`…) or `since`/`until`, plus `touchpoint`, `model`, `provider`, `user`, `tenant`, `graph`, `agent`, `status`, `chosen_by` and `wake` (the [wake](wakes.md#what-it-costs) that started the run; also a `breakdown`/`top` key and a `timeseries` `group_by`).
 
 ```python
 from llm_kit import monitoring
@@ -62,6 +62,7 @@ Create rules in the admin (*Alert rules*). Kinds:
 | `unpriced_share` | too many calls have no known price |
 | `provider_down` | a provider's circuit is open |
 | `catalogue_change` | a touchpoint's model was removed, deprecated or changed price |
+| `wake_paused` | a [wake](wakes.md#keeping-it-in-check) was paused after failing again and again (filter `{"wake": name}` for one) |
 
 Each rule takes a window, threshold, filters and a cooldown, and is delivered by email, a webhook (Slack/Discord-compatible `text` payload), and the `llm_kit.monitoring.alerts.alert_fired` signal.
 

@@ -13,10 +13,18 @@ from asgiref.sync import sync_to_async
 
 from llm_kit import background
 from llm_kit.core.errors import BadRequest
-from llm_kit.core.media import DONE, FAILED, RUNNING, JobState, Media, MediaResult
+from llm_kit.core.media import (
+    DONE,
+    FAILED,
+    RUNNING,
+    JobState,
+    Media,
+    MediaResult,
+    webhooks,  # its fal key cache is patched here
+)
 from llm_kit.core.media import backends as media_backends
 from llm_kit.core.touchpoints import touchpoint
-from llm_kit.media import jobs, webhooks
+from llm_kit.media import jobs
 from llm_kit.media.signals import media_job_finished
 from llm_kit.models import BackgroundRun
 from llm_kit.runtime import access

@@ -10,21 +10,9 @@ from typing import Any
 from django.utils import timezone
 
 from llm_kit.core.catalogue.fields import CAPABILITY_FIELDS, PRICE_FIELDS, normalise_provider
+from llm_kit.core.catalogue.lookup import FIRST_PARTY, find  # noqa: F401  (FIRST_PARTY: old import path)
 from llm_kit.core.catalogue.match import REQUIREMENT_KEYS
 from llm_kit.models import CatalogueChange, CatalogueModel, CatalogueProvider
-
-# Providers that make their own models; preferred when a bare model id is ambiguous.
-FIRST_PARTY = ("anthropic", "openai", "gemini", "mistral", "xai", "deepseek", "cohere", "moonshot", "dashscope")
-
-
-def _split(ref: str) -> tuple[str | None, str]:
-    if "/" in ref:
-        provider, model_id = ref.split("/", 1)
-        return normalise_provider(provider), model_id
-    if ":" in ref:  # init_chat_model style "anthropic:claude-..."
-        provider, model_id = ref.split(":", 1)
-        return normalise_provider(provider), model_id
-    return None, ref
 
 
 def active():
@@ -40,20 +28,12 @@ def get(ref: str, *, include_removed: bool = False) -> CatalogueModel | None:
     resolves to the first-party provider if there is one, otherwise ``None``.
     """
     qs = CatalogueModel.objects.all() if include_removed else CatalogueModel.objects.filter(removed=False)
-    ref = ref.strip()
-    provider, model_id = _split(ref)
-    if provider:
-        row = qs.filter(provider=provider, model_id=model_id).first()
-        if row:
-            return row
-    candidates = list(qs.filter(model_id=ref)[:50])
-    if len(candidates) == 1:
-        return candidates[0]
-    for p in FIRST_PARTY:
-        for c in candidates:
-            if c.provider == p:
-                return c
-    return None
+    return find(
+        ref,
+        lambda provider, model_id: qs.filter(provider=provider, model_id=model_id).first(),
+        lambda model_id: qs.filter(model_id=model_id)[:50],
+        lambda row: row.provider,
+    )
 
 
 def search(

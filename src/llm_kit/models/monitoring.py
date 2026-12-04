@@ -11,6 +11,7 @@ ALERT_KINDS = [
     ("unpriced_share", "Share of unpriced calls over threshold (0-1)"),
     ("provider_down", "A provider's circuit is open"),
     ("catalogue_change", "A touchpoint's model was removed, deprecated or changed price"),
+    ("wake_paused", "A wake was paused after failing again and again"),
 ]
 
 

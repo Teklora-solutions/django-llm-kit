@@ -159,6 +159,7 @@ agent(
 - `check_task(task_id)` and `cancel_task(task_id)` let the parent follow or stop the tasks its thread started (and only those).
 - Limits carry over. Starting one uses up a hand-off. It runs one level deeper, with the request's remaining hand-offs and budget (at the time it started), and is recorded under the parent's run (`LLMRun.parent_run_id`). It gets its own `AGENT_TIMEOUT`, since the request that started it may have ended. Its cost is recorded on its own run, not added to the parent's.
 - It needs a saved conversation to report to: the option is offered only to the agent running on a `Thread` (not a throwaway `agents.run`, and not a subagent, whose thread isn't one).
+- Without Django, it runs on a `Background` that has a thread store. See [Without Django](without-django.md#subagents-in-the-background).
 
 ## Limits per request
 

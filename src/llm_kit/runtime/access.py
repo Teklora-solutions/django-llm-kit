@@ -29,13 +29,11 @@ from typing import Any
 from django.db.models import Q
 
 from llm_kit import conf
+from llm_kit.core.threads import access as rules
+from llm_kit.core.threads.access import NotAllowed  # noqa: F401  (re-exported)
 from llm_kit.models import Thread
 
 SESSION_KEY = "llm_kit_visitor"
-
-
-class NotAllowed(PermissionError):
-    pass
 
 
 @dataclass
@@ -53,6 +51,10 @@ class Owner:
     @property
     def is_staff(self) -> bool:
         return self.is_authenticated and bool(getattr(self.user, "is_staff", False))
+
+    @property
+    def user_id(self) -> str:
+        return str(self.user.pk) if self.is_authenticated else ""
 
     @property
     def tenant_id(self) -> str:
@@ -150,21 +152,7 @@ def owner_for_new_thread(user):
 
 
 def check_thread(thread: Thread, who) -> None:
-    owner = who if isinstance(who, Owner) else owner_for(who)
-    if not can_use_api(owner):
-        raise NotAllowed("Authentication required.")
-    if thread.tenant and owner.tenant_id and thread.tenant != owner.tenant_id:
-        raise NotAllowed("Not your thread.")
-    if thread.user_id is not None:
-        if owner.is_authenticated and thread.user_id == owner.user.pk:
-            return
-        raise NotAllowed("Not your thread.")
-    if owner.is_staff:  # visitor, keyed and code threads: staff may inspect them
-        return
-    if thread.session_key and not conf.get("REQUIRE_AUTH") and not owner.is_authenticated:
-        if owner.visitor_id and secrets.compare_digest(thread.session_key, owner.visitor_id):
-            return
-    raise NotAllowed("Not your thread.")
+    rules.check_thread(thread, who if isinstance(who, Owner) else owner_for(who))
 
 
 def get_thread(thread_id, who) -> Thread:

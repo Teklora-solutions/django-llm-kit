@@ -4,13 +4,13 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from llm_kit import conf
-from llm_kit.models import AlertEvent, BackgroundRun, CatalogueChange, LLMCall, LLMRun, Thread, ToolCall
+from llm_kit.models import AlertEvent, BackgroundRun, CatalogueChange, LLMCall, LLMRun, Thread, ToolCall, WakeLog
 
 
 class Command(BaseCommand):
     help = (
-        "Delete old calls, runs, background runs, tool calls, captured content, catalogue changes and alerts "
-        "(threads: opt-in)."
+        "Delete old calls, runs, background runs, tool calls, wake events, captured content, catalogue changes "
+        "and alerts (threads: opt-in)."
     )
 
     def add_arguments(self, parser):
@@ -42,6 +42,7 @@ class Command(BaseCommand):
                     status__in=("queued", "running")
                 ),
             ),
+            ("wake events", WakeLog.objects.filter(received_at__lt=now - timedelta(days=calls))),
             ("catalogue changes", CatalogueChange.objects.filter(synced_at__lt=now - timedelta(days=changes))),
             ("alerts", AlertEvent.objects.filter(fired_at__lt=now - timedelta(days=changes))),
         ]

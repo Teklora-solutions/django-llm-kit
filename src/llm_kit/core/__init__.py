@@ -5,3 +5,10 @@ Nothing under ``llm_kit.core`` may import Django (enforced by
 ``llm_kit``, supply configuration through ``llm_kit.core.config.configure`` and
 their own storage.
 """
+
+
+def setup(*args, **kwargs):
+    """Wire llm-kit for a project without a framework. See ``llm_kit.core.local.setup``."""
+    from llm_kit.core.local import setup as local_setup
+
+    return local_setup(*args, **kwargs)

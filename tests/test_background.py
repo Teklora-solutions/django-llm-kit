@@ -233,7 +233,7 @@ async def test_the_channels_bus_carries_events():
 
 
 async def test_a_slow_watcher_misses_tokens_not_other_events(monkeypatch):
-    from llm_kit.background import bus as bus_module
+    from llm_kit.core.background import bus as bus_module
 
     monkeypatch.setattr(bus_module, "QUEUE_SIZE", 2)
     bus = bus_module.LocalBus()

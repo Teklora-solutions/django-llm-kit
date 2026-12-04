@@ -53,6 +53,10 @@ class Thread(models.Model):
         return "nobody (code only)"
 
     @property
+    def visitor_id(self) -> str:
+        return self.session_key
+
+    @property
     def thread_id(self) -> str:
         return str(self.id)
 

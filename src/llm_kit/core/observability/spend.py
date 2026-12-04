@@ -31,7 +31,7 @@ REFRESH = 30.0  # seconds between reads of the recorded total
 
 @dataclass(frozen=True)
 class SpendKey:
-    scope: str = ""  # "" everyone | "tenant" | "user" | "member" (one user within one tenant)
+    scope: str = ""  # "" everyone | "tenant" | "user" | "member" (one user within one tenant) | "wake"
     scope_id: str = ""  # the tenant's or user's id; for "member": "<tenant id>:<user id>"
     touchpoint: str = ""  # "" = every touchpoint
     period: str = "day"
@@ -46,6 +46,8 @@ class SpendKey:
             return str(getattr(call, "tenant", "")) == self.scope_id
         if self.scope == "user":
             return str(getattr(call, "user", "")) == self.scope_id
+        if self.scope == "wake":  # the calls of runs a wake started (tagged {"wake": name})
+            return str((getattr(call, "tags", None) or {}).get("wake", "")) == self.scope_id
         if self.scope == "member":
             return f"{getattr(call, 'tenant', '')}:{getattr(call, 'user', '')}" == self.scope_id
         return True
@@ -73,6 +75,21 @@ def default_period_start(period: str, now: datetime | None = None) -> datetime:
     if period == "month":
         return day.replace(day=1)
     raise ValueError(f"Unknown budget period {period!r}: use day, week, month or BUDGET_PERIODS.")
+
+
+def configured_period_start(period: str, now: datetime | None = None) -> datetime:
+    """When the current ``period`` started: ``day``, ``week`` (Monday), ``month``, or a period
+    from ``BUDGET_PERIODS`` given as ``{"name": fn(now) -> start}`` (or a dotted path)."""
+    from llm_kit.core import config
+
+    now = now or datetime.now()
+    custom = config.get("BUDGET_PERIODS")
+    if isinstance(custom, dict) and custom.get(period):
+        from llm_kit.core.graphs import import_target
+
+        fn = custom[period]
+        return (import_target(fn) if isinstance(fn, str) else fn)(now)
+    return default_period_start(period, now)
 
 
 @dataclass

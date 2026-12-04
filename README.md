@@ -11,6 +11,7 @@ Use LangGraph and LangChain in Django the Django way. Declare your models, agent
 - **[Touchpoints](https://teklora-solutions.github.io/django-llm-kit/guides/touchpoints/)**: each place your code calls a model declares its model, fallbacks, required capabilities and **who may choose the model** (server, or client within limits). Admins can narrow it without a deploy.
 - **[Generated media](https://teklora-solutions.github.io/django-llm-kit/guides/media/)**: images, video, speech, transcripts and document text through touchpoints, for every provider LiteLLM supports, with the same keys, fallbacks, records and budgets as chat. Videos run as background jobs, with provider webhooks.
 - **[Agents and subagents](https://teklora-solutions.github.io/django-llm-kit/guides/agents/)**: one harness runs every agent; a subagent is the same harness with another model, prompt and tools. Delegation, limits, history windows, admin overrides, and a recorded run tree.
+- **[Waking agents](https://teklora-solutions.github.io/django-llm-kit/guides/wakes/)**: agents that start work on their own, on a schedule, when a model is saved, a signed webhook arrives or another agent finishes, or from triggers you write. Deduplicated, budgeted, rate-limited, paused when they keep failing, and logged.
 - **[Tools from your models](https://teklora-solutions.github.io/django-llm-kit/guides/tools/)**: declare what agents may see on a Django model and get find/save tools, limited to the caller's rows, with Django permissions and approval before changes.
 - **[Model catalogue](https://teklora-solutions.github.io/django-llm-kit/guides/catalogue/)**: prices, limits and capabilities for ~12,600 models, synced from models.dev, OpenRouter and LiteLLM.
 - **[Observability](https://teklora-solutions.github.io/django-llm-kit/guides/observability/)**: every model call, tool call and run recorded: tokens, cost, latency, time to first token, which model answered after fallbacks, and classified errors. Database, JSON logs, OpenTelemetry.
@@ -20,8 +21,10 @@ Use LangGraph and LangChain in Django the Django way. Declare your models, agent
 - **[Access control](https://teklora-solutions.github.io/django-llm-kit/guides/access/)**: threads belong to a user, a visitor, a key your code chose, or nobody; tenants are isolated.
 
 ```
-pip install "django-llm-kit[all]"   # drf + channels + litellm + crypto + otel; or pick extras
+pip install "django-llm-kit[all]"   # django + drf + channels + litellm + crypto + otel; or pick extras
 ```
+
+Not using Django? `llm_kit.core` runs without it: touchpoints, agents and their tools, media (background jobs too), recording and budgets, threads, background runs and streaming, wakes, and the settings, keys and budgets your users manage. `pip install django-llm-kit` and see [Without Django](https://teklora-solutions.github.io/django-llm-kit/guides/without-django/).
 
 Requires Python 3.11+, Django 5.0+, LangGraph 1.1.5+ and LangChain 1.0+ (langchain-core 1.2.5+).
 

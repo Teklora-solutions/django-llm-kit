@@ -2,7 +2,8 @@
 
 ``Media.of(value)`` takes what you have (bytes, a path, a URL, a ``data:`` URI, an open file, a
 Django ``File``); results hold ``Media`` too. Nothing is loaded until it is needed, and
-``save()`` streams into Django storage, so a large video is never held in memory by the kit.
+``save()`` streams into a storage (Django's, under the Django app; see ``llm_kit.core.media.storage``),
+so a large video is never held in memory by the kit.
 """
 
 from __future__ import annotations
@@ -255,20 +256,23 @@ class Media:
     # ------------------------------------------------------------ keeping
 
     def save(self, storage: Any = None, name: str | None = None) -> str:
-        """Stream it into ``storage`` (a Django storage; default ``MEDIA_STORAGE``) as ``name``
-        (default a fresh name under ``llm_kit/media/``). Returns the name the storage gave it."""
-        from django.core.files import File
+        """Stream it into ``storage`` (default: ``default_storage()``) as ``name`` (default a fresh
+        name under ``MEDIA_PATH``). Returns the name the storage gave it.
+
+        A storage is anything with ``save(name, file) -> name`` taking a binary file object with a
+        ``name``: a Django storage, or ``llm_kit.core.media.FileStorage``."""
+        import io
 
         storage = storage if storage is not None else default_storage()
         name = name or _fresh_name(self.extension)
         if self.file is not None and self.data is None:
             with contextlib.suppress(Exception):
                 self.file.seek(0)
-            saved = storage.save(name, self.file if hasattr(self.file, "chunks") else File(self.file))
+            saved = storage.save(name, self.file)
         elif self.data is not None:
-            from django.core.files.base import ContentFile
-
-            saved = storage.save(name, ContentFile(self.data))
+            buffer = io.BytesIO(self.data)
+            buffer.name = name
+            saved = storage.save(name, buffer)
         else:
             with tempfile.SpooledTemporaryFile(max_size=SPOOL) as spool:
                 limit, total = _max_bytes(), 0
@@ -278,7 +282,7 @@ class Media:
                         raise MediaTooLarge(f"Media is larger than MEDIA_MAX_BYTES ({limit} bytes).")
                     spool.write(piece)
                 spool.seek(0)
-                saved = storage.save(name, File(spool, name=name))
+                saved = storage.save(name, _Named(spool, name))
         self.meta["saved_as"] = saved
         return saved
 
@@ -334,10 +338,24 @@ def _fresh_name(extension: str) -> str:
 
 
 def default_storage() -> Any:
-    """The storage ``MEDIA_STORAGE`` names (a ``STORAGES`` alias; default ``"default"``)."""
-    from django.core.files.storage import storages
+    """The storage ``save()`` uses when given none: what ``set_default_storage`` installed (the
+    Django app installs the ``STORAGES`` alias ``MEDIA_STORAGE`` names)."""
+    from llm_kit.core.media.storage import default_storage as get
 
-    return storages[config.get("MEDIA_STORAGE") or "default"]
+    return get()
+
+
+class _Named:
+    """A file object with a ``name`` (a spooled temporary file has none)."""
+
+    def __init__(self, file: Any, name: str) -> None:
+        self._file, self.name = file, name
+
+    def __getattr__(self, attr: str) -> Any:
+        return getattr(self._file, attr)
+
+    def __iter__(self):
+        return iter(self._file)
 
 
 def _client():

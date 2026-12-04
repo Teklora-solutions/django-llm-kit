@@ -18,6 +18,7 @@ of that kind, so usage can be reported.
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import threading
 import time
 from collections import deque
@@ -184,6 +185,24 @@ class Limiter:
             **{f"{k}_used": used.get(k, 0) for k in ("rpm", "tpm", "rpd")},
             **{f"{k}_limit": getattr(limits, k) for k in ("rpm", "tpm", "rpd")},
         }
+
+
+def limits_from(patterns: Any) -> dict[str, Limits]:
+    """``RATE_LIMITS``-style ``{"provider/model" or pattern: {"rpm": ...}}`` as ``Limits``."""
+    return {k: Limits.coerce(v) for k, v in (patterns or {}).items()}
+
+
+def _specificity(pattern: str) -> tuple[int, int]:
+    wild = any(c in pattern for c in "*?[")
+    return (0 if wild else 1, len(pattern.replace("*", "")))
+
+
+def limits_matching(patterns: dict[str, Limits], model: str) -> Limits | None:
+    """The most specific limits for ``model``: its own, else the longest pattern matching it."""
+    if model in patterns:
+        return patterns[model]
+    matching = [p for p in patterns if fnmatch.fnmatchcase(model, p)]
+    return patterns[max(matching, key=_specificity)] if matching else None
 
 
 def tokens_of(output: Any) -> int:

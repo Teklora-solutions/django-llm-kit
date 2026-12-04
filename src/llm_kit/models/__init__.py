@@ -16,6 +16,7 @@ from llm_kit.models.scoped import ScopedBudget, ScopedSetting
 from llm_kit.models.threads import Thread
 from llm_kit.models.tools import ToolProposal
 from llm_kit.models.touchpoints import TouchpointOverride
+from llm_kit.models.wakes import WakeLog, WakeState
 
 __all__ = [
     "AgentOverride",
@@ -41,4 +42,6 @@ __all__ = [
     "ToolCall",
     "ToolProposal",
     "TouchpointOverride",
+    "WakeLog",
+    "WakeState",
 ]

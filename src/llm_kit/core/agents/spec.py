@@ -70,6 +70,7 @@ class AgentSpec:
     code: Callable[..., Any] | None = None
     paused: str = ""  # set by an override; see ``with_override``
     allowed_tools: frozenset[str] | None = None  # set by an override: only these tool names
+    wakes: tuple[Any, ...] = ()  # wakes.Wake(...) declarations; the Django side declares them
 
     def __post_init__(self) -> None:
         if not _NAME.match(self.name):
@@ -163,9 +164,21 @@ _registry: dict[str, AgentSpec] = {}
 _lock = threading.Lock()
 
 
+_hooks: list[Callable[[AgentSpec], None]] = []
+
+
+def on_register(hook: Callable[[AgentSpec], None]) -> None:
+    """Call ``hook(spec)`` whenever an agent is declared (or declared again); for the
+    framework side, e.g. to declare the agent's ``wakes``."""
+    if hook not in _hooks:
+        _hooks.append(hook)
+
+
 def _register(spec: AgentSpec) -> AgentSpec:
     with _lock:
         _registry[spec.name] = spec
+    for hook in list(_hooks):
+        hook(spec)
     return spec
 
 
@@ -185,6 +198,7 @@ def agent(
     essential: Sequence[str] = (),
     history: int | None = None,
     tool_result_chars: int | None = None,
+    wakes: Sequence[Any] = (),
 ) -> AgentSpec:
     """Declare and register an agent run by the shared harness. Re-declaring a name replaces it.
 
@@ -210,6 +224,8 @@ def agent(
             always starting at a user message (the checkpoint keeps everything). None: all of it.
         tool_result_chars: cut each tool result to this many characters, with a note saying so
             (fetched pages and documents are the largest thing in a context window). None: no cap.
+        wakes: ``[wakes.Wake(when, task, ...)]``: when it starts work on its own (Django side,
+            ``llm_kit.wakes``); the same as ``wakes.wake(..., agent=name)`` for each.
     """
     tp_name = getattr(touchpoint, "name", touchpoint)
     return _register(
@@ -228,11 +244,12 @@ def agent(
             essential=tuple(essential),
             history=history,
             tool_result_chars=tool_result_chars,
+            wakes=tuple(wakes),
         )
     )
 
 
-def _code(name: str, *, description: str, subagents: Sequence[str] = ()) -> Callable:
+def _code(name: str, *, description: str, subagents: Sequence[str] = (), wakes: Sequence[Any] = ()) -> Callable:
     """Declare a code agent: ``fn(task, ctx)`` (sync or async) instead of a model loop.
 
     It returns text, a dict or a pydantic model. ``ctx.run(name, task)`` runs one of its
@@ -240,7 +257,9 @@ def _code(name: str, *, description: str, subagents: Sequence[str] = ()) -> Call
     """
 
     def decorate(fn: Callable) -> AgentSpec:
-        return _register(AgentSpec(name=name, description=description, subagents=tuple(subagents), code=fn))
+        return _register(
+            AgentSpec(name=name, description=description, subagents=tuple(subagents), code=fn, wakes=tuple(wakes))
+        )
 
     return decorate
 

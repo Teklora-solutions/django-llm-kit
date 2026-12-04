@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from llm_kit.core.observability.records import CallRecord, RunRecord, ToolRecord
 
@@ -65,3 +67,30 @@ class OTelSink:
             if c.status == "error":
                 span.set_status(self._trace.Status(self._trace.StatusCode.ERROR, c.error_message))
             span.end(end_time=start + c.latency_ms * 1_000_000)
+
+
+def build_sinks(names: Any, named: Mapping[str, Callable[[], Any]] | None = None) -> list[Any]:
+    """Sinks from ``RECORD_SINKS`` entries: ``"log"``, ``"otel"``, a name in ``named`` (the Django
+    app adds ``"database"``), a dotted path to a sink class, or a sink object itself."""
+    from llm_kit.core.errors import ConfigError
+    from llm_kit.core.graphs import import_target
+
+    named = dict(named or {})
+    sinks = []
+    for name in names or []:
+        if not isinstance(name, str):
+            sinks.append(name)
+        elif name in named:
+            sinks.append(named[name]())
+        elif name == "log":
+            sinks.append(LogSink())
+        elif name == "otel":
+            try:
+                sinks.append(OTelSink())
+            except ImportError as e:
+                raise ConfigError("RECORD_SINKS 'otel' needs: pip install opentelemetry-api") from e
+        elif name == "database":
+            raise ConfigError("RECORD_SINKS 'database' needs the Django app; without it use 'log', 'otel' or your own.")
+        else:
+            sinks.append(import_target(name)())
+    return sinks

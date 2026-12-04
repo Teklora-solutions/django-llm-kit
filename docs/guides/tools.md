@@ -11,6 +11,8 @@ Declare what agents may see on a model, and llm-kit generates the tools:
 
 There are no delete tools.
 
+Without Django, hand-written tools, permissions, `select()` and the per-caller checks work the same way through `llm_kit.core.tools`. Only the tools built from your models need Django. See [Without Django](without-django.md#tools).
+
 ## Declaring access
 
 ```python

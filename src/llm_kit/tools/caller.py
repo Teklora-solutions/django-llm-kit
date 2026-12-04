@@ -1,4 +1,5 @@
-"""Who a tool acts for. Always set by the server, never chosen by the model.
+"""Who a tool acts for. Always set by the server, never chosen by the model
+(``llm_kit.core.tools.caller``; here the tenant comes from ``TENANT_RESOLVER``).
 
 Runs started by llm-kit's views put a ``Caller`` in ``configurable["__llm_kit_caller"]``.
 LangGraph never copies ``"__"`` keys into checkpoints, and ``build_config`` drops any
@@ -9,50 +10,13 @@ from __future__ import annotations
 
 import functools
 import inspect
-from dataclasses import dataclass
 from typing import Any
 
 from llm_kit import conf
 from llm_kit.core.graphs import import_target
+from llm_kit.core.tools.caller import _UNSET, AUTHENTICATED, CONFIG_KEY, PUBLIC, Caller, caller_from
 
-CONFIG_KEY = "__llm_kit_caller"
-
-# Permission meaning "any signed-in user" (for hand-written tools).
-AUTHENTICATED = "__authenticated__"
-# Permission meaning "anyone": anonymous visitors and runs with no user (a Celery task). Only for
-# hand-written tools that read public data (site search, the time); never for tools on your models.
-PUBLIC = "__public__"
-
-_UNSET: Any = object()
-
-
-@dataclass(frozen=True)
-class Caller:
-    user: Any = None
-    tenant: Any = None  # an instance or an id; scoping uses tenant_id
-
-    @property
-    def is_authenticated(self) -> bool:
-        return self.user is not None and bool(getattr(self.user, "is_authenticated", False))
-
-    @property
-    def user_id(self) -> Any:
-        return self.user.pk if self.is_authenticated else None
-
-    @property
-    def tenant_id(self) -> Any:
-        return getattr(self.tenant, "pk", self.tenant)
-
-    def has_perm(self, permission) -> bool:
-        if permission == PUBLIC:
-            return True
-        if not self.is_authenticated or getattr(self.user, "is_active", True) is False:
-            return False
-        if permission == AUTHENTICATED:
-            return True
-        if callable(permission):
-            return bool(permission(self.user))
-        return bool(self.user.has_perm(permission))
+__all__ = ["AUTHENTICATED", "CONFIG_KEY", "PUBLIC", "Caller", "caller_for", "caller_from", "resolve_tenant"]
 
 
 @functools.lru_cache(maxsize=32)
@@ -96,9 +60,3 @@ def caller_for(user, tenant: Any = _UNSET) -> Caller:
     if isinstance(user, Caller):
         return user
     return Caller(user=user, tenant=resolve_tenant(user) if tenant is _UNSET else tenant)
-
-
-def caller_from(config) -> Caller | None:
-    """The caller the server put in a run's config, or None."""
-    value = ((config or {}).get("configurable") or {}).get(CONFIG_KEY)
-    return value if isinstance(value, Caller) else None

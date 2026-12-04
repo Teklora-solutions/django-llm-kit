@@ -8,7 +8,7 @@
     GET monitoring/providers/?period=15m
     GET monitoring/alerts/
 
-Common filters: period | since & until, touchpoint, model, provider, user, tenant, graph, status, chosen_by.
+Common filters: period | since & until, touchpoint, model, provider, user, tenant, graph, status, chosen_by, wake.
 Staff only unless ``LLM_KIT["MONITORING_PERMISSION"]`` names another DRF permission class.
 """
 

@@ -259,3 +259,15 @@ LITELLM = Source(
 )
 
 DEFAULT_SOURCES: tuple[Source, ...] = (MODELS_DEV, OPENROUTER, OPENROUTER_EMBEDDINGS, LITELLM)
+
+
+def configured_sources() -> list[Source]:
+    """``CATALOGUE_SOURCES``: built-in names and/or dotted paths to ``Source`` objects (None: all)."""
+    from llm_kit.core import config
+    from llm_kit.core.graphs import import_target
+
+    wanted = config.get("CATALOGUE_SOURCES")
+    if wanted is None:
+        return list(DEFAULT_SOURCES)
+    by_name = {s.name: s for s in DEFAULT_SOURCES}
+    return [by_name[w] if w in by_name else import_target(w) for w in wanted]

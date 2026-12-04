@@ -1,7 +1,8 @@
 """Aggregations over recorded calls. Every function takes the same filters:
 
 ``period`` ("24h", "7d"…) or ``since``/``until`` (ISO datetimes), plus any of
-touchpoint, model, provider, user, tenant, graph, agent, status, chosen_by.
+touchpoint, model, provider, user, tenant, graph, agent, status, chosen_by, wake (the wake
+that started the run: ``llm_kit.wakes``).
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from typing import Any
 from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncDay, TruncHour, TruncWeek
 
-from llm_kit.monitoring.filters import Window
+from llm_kit.monitoring.filters import Window, column
 
 METRICS = ("calls", "errors", "cost", "input_tokens", "output_tokens", "fallbacks")
 BREAKDOWN_KEYS = (
@@ -26,6 +27,7 @@ BREAKDOWN_KEYS = (
     "chosen_by",
     "error_class",
     "node",
+    "wake",
 )
 BUCKETS = {"hour": TruncHour, "day": TruncDay, "week": TruncWeek}
 PERCENTILE_SAMPLE = 50_000  # latencies fetched to compute percentiles in Python (portable across databases)
@@ -100,7 +102,8 @@ def timeseries(metric: str = "cost", *, bucket: str = "day", group_by: str | Non
     if group_by is not None and group_by not in BREAKDOWN_KEYS:
         raise ValueError(f"Unknown group_by {group_by!r}; use {', '.join(BREAKDOWN_KEYS)}.")
     w = Window.build(**filters)
-    keys = ["bucket", *([group_by] if group_by else [])]
+    group = column(group_by) if group_by else None
+    keys = ["bucket", *([group] if group else [])]
     rows = (
         w.calls()
         .annotate(bucket=BUCKETS[bucket]("started_at"))
@@ -108,9 +111,7 @@ def timeseries(metric: str = "cost", *, bucket: str = "day", group_by: str | Non
         .annotate(value=_AGG[metric])
         .order_by(*keys)
     )
-    points = [
-        {"bucket": r["bucket"], "group": r.get(group_by) if group_by else None, "value": r["value"] or 0} for r in rows
-    ]
+    points = [{"bucket": r["bucket"], "group": r.get(group) if group else None, "value": r["value"] or 0} for r in rows]
     return {"window": w.as_dict(), "metric": metric, "bucket": bucket, "group_by": group_by, "points": points}
 
 
@@ -121,12 +122,14 @@ def breakdown(by: str = "touchpoint", *, limit: int = 50, **filters) -> dict[str
     w = Window.build(**filters)
     qs = w.calls()
     # nulls_last: Postgres sorts NULL (unpriced) first in descending order; SQLite doesn't.
-    rows = list(qs.values(by).annotate(**_AGG).order_by(F("cost").desc(nulls_last=True), "-calls")[:limit])
+    col = column(by)
+    rows = list(qs.values(col).annotate(**_AGG).order_by(F("cost").desc(nulls_last=True), "-calls")[:limit])
     for r in rows:
-        r["key"] = r.pop(by)
+        r["key"] = r.pop(col)
         _rates(r)
+        same = {col: r["key"]} if r["key"] is not None else {f"{col}__isnull": True}
         r["latency_ms"] = _percentiles(
-            list(qs.filter(**{by: r["key"]}, status="ok").values_list("latency_ms", flat=True)[:PERCENTILE_SAMPLE]),
+            list(qs.filter(**same, status="ok").values_list("latency_ms", flat=True)[:PERCENTILE_SAMPLE]),
             points=(50, 95),
         )
     return {"window": w.as_dict(), "by": by, "rows": rows}
@@ -151,10 +154,12 @@ def top(by: str = "user", *, metric: str = "cost", n: int = 10, **filters) -> di
     if metric not in METRICS:
         raise ValueError(f"Unknown metric {metric!r}; use {', '.join(METRICS)}.")
     w = Window.build(**filters)
+    col = column(by)
     rows = list(
         w.calls()
-        .exclude(**{by: ""})
-        .values(by)
+        .exclude(**{col: ""})
+        .exclude(**{f"{col}__isnull": True})
+        .values(col)
         .annotate(value=_AGG[metric])
         .order_by(F("value").desc(nulls_last=True))[:n]
     )
@@ -162,7 +167,7 @@ def top(by: str = "user", *, metric: str = "cost", n: int = 10, **filters) -> di
         "window": w.as_dict(),
         "by": by,
         "metric": metric,
-        "rows": [{"key": r[by], "value": r["value"] or 0} for r in rows],
+        "rows": [{"key": r[col], "value": r["value"] or 0} for r in rows],
     }
 
 

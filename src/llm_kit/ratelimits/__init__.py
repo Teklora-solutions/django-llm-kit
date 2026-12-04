@@ -18,12 +18,11 @@ user brought aren't counted: those are their account's limits. See
 
 from __future__ import annotations
 
-import fnmatch
 import logging
 import threading
 from typing import Any
 
-from llm_kit.core.touchpoints.ratelimit import Limiter, Limits, RateLimited
+from llm_kit.core.touchpoints.ratelimit import Limiter, Limits, RateLimited, limits_from, limits_matching
 from llm_kit.runtime.versioned_cache import VersionedCache
 
 logger = logging.getLogger("llm_kit")
@@ -46,7 +45,7 @@ def configured() -> dict[str, Limits]:
     """Every pattern with limits: ``RATE_LIMITS``, then rows (a row wins for the same pattern)."""
     from llm_kit import conf
 
-    out = {k: Limits.coerce(v) for k, v in (conf.get("RATE_LIMITS") or {}).items()}
+    out = limits_from(conf.get("RATE_LIMITS"))
     try:
         out.update(_rows.get(_load_rows))
     except Exception:  # no table yet (before migrate)
@@ -54,18 +53,9 @@ def configured() -> dict[str, Limits]:
     return out
 
 
-def _specificity(pattern: str) -> tuple[int, int]:
-    wild = any(c in pattern for c in "*?[")
-    return (0 if wild else 1, len(pattern.replace("*", "")))
-
-
 def limits_for(model: str) -> Limits | None:
     """The most specific limits for ``model``: its own, else the longest pattern matching it."""
-    patterns = configured()
-    if model in patterns:
-        return patterns[model]
-    matching = [p for p in patterns if fnmatch.fnmatchcase(model, p)]
-    return patterns[max(matching, key=_specificity)] if matching else None
+    return limits_matching(configured(), model)
 
 
 def _store():

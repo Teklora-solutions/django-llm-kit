@@ -4,6 +4,56 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Added
+
+- Wakes: agents that start work on their own ([guide](docs/guides/wakes.md)). `wakes.wake(name, agent=, when=, task=)` declares *when this happens, give this agent this task*, and the run starts as a background run.
+  - **Sources:**
+    - Schedules: `every("15m")`, `cron("0 9 * * mon-fri", tz=)` (needs the new `cron` extra, `croniter`) and `at(datetime)`.
+    - Models and signals: `on_save(Model)`, `on_delete(Model)` and `on_signal(signal)`. They fire after the commit and never break the save.
+    - `on_webhook(slug)`: signed requests to `POST llm/wakes/<slug>/`, checked as `WAKE_WEBHOOKS` says (Standard Webhooks, HMAC or your own function). Redeliveries are dropped.
+    - `after("agent")` / `after(wake=)` chain agents and pass the previous run's answer on.
+    - Triggers of your own: `fire(name, data, key=)` / `afire`, a `Source` subclass that pushes events, or a `PollSource` subclass the ticker asks for new items.
+  - **The ticker** fires schedules and polls: `manage.py llm_kit_wake [--loop 60]`, the Celery task `llm_kit.wake_tick` or `llm_kit.wakes.tasks.run_wake_tick`. Run it every minute. Any number may run at once and each slot fires once. A new wake never fires a backlog, and `catch_up` (`latest`, `none`, `all`) says what happens to the slots missed while it was down.
+  - **How it runs:**
+    - In one standing thread per wake and user (the agent keeps its history), a new thread each time, or one per key you choose.
+    - When the thread is busy or waiting for a person's answer, the event queues behind it or is skipped. It never starts over an unanswered question.
+    - Each wake sets who the run acts as and its tenant. `for_each` starts one run per user or tenant.
+  - **Limits:** a daily `budget` in USD per wake and a `limit` of runs per window. Chains of wakes stop at `WAKE_MAX_DEPTH`. After `WAKE_PAUSE_AFTER` failures in a row (events that fail, runs that end in error or lost) a wake is paused: the `wake_paused` signal, a `wake_paused` alert kind, and an issue in `llm_kit_status`.
+  - **Records and admin** (migration 0023):
+    - `WakeLog` keeps every event: what it started, or why nothing started.
+    - `WakeState` keeps each wake's on/off state, next slot, last outcome and failures. In the admin you can fire a wake now, pause or resume it, and override its schedule without a deploy.
+    - Runs carry `context["wake"]`, `["wake_event"]` and `["wake_depth"]`. `llm_kit_agents` lists each agent's wakes, and `llm_kit_prune` deletes old events.
+  - **Checks:** a wake whose agent or graph doesn't exist stops start-up. `llm_kit.W006` warns when wakes run on the `"thread"` executor, `llm_kit.E004` reports a webhook slug that can't be checked, and `llm_kit.W007` reports a `WAKE_WEBHOOKS` entry no wake uses.
+- `agent(..., wakes=[wakes.Wake(when, task, ...)])`: declare an agent's wakes with it. Wakes dropped from the list are removed when it is declared again.
+- Monitoring by wake: woken runs tag their calls and runs `{"wake": name}`, and every monitoring query (and the JSON API) takes `wake=` as a filter, `by="wake"` / `group_by="wake"`. The admin dashboard has a *By wake* table.
+- `background.start(..., behind_interrupt=True)` and `agents.start(..., behind_interrupt=True)`: with `queue`, a thread stopped at an interrupt counts as busy, so the run waits for the answer.
+
+- `llm_kit.core` installs and runs without Django ([guide](docs/guides/without-django.md)). Touchpoints, agents, media and recording work in a script, a worker or another framework.
+  - `observability.setup()` starts recording without the Django app. `build_sinks` moved into `llm_kit.core.observability`.
+  - `Media.save()` takes any storage with `save(name, file)`. `FileStorage(root)` saves to a folder, and `set_default_storage()` sets the one used when none is given.
+  - `touchpoint(backend=)` takes the factory function itself, as well as a name or dotted path.
+  - `llm_kit.core.setup(settings)` does at start-up what the Django app does: the bundled model catalogue (`env.sync_catalogue()` to refresh), overrides, keys from `CREDENTIALS` and environment variables, `RATE_LIMITS`, the circuit breaker, recording with catalogue prices, and touchpoint budgets. Each keeps its state in memory unless given a shared store (`rate_limit_store=`, `breaker_store=`, `catalogue=`, `spend_counter=`, `spend_seed=`).
+  - Moved into the core for any framework: the Redis rate-limit store (`llm_kit.core.touchpoints.ratelimit_stores.RedisStore`, which takes a `redis.Redis` client), `RATE_LIMITS` pattern matching, `CREDENTIALS`, `BUDGET_PERIODS`, `CATALOGUE_SOURCES` and catalogue ref lookup. The Django names still import.
+  - Threads: `llm_kit.core.threads`. `Threads(store)` creates, opens by key, gets, lists and adopts threads with the Django app's ownership rules (`REQUIRE_AUTH`, visitors, staff, tenants). An `Owner(user=, visitor=, tenant=, staff=)` says who a run acts for. `ThreadStore` is the storage interface, and `MemoryThreadStore` and Django's `DjangoThreadStore` implement it.
+  - Background runs: `llm_kit.core.background.Background(store, graphs=, threads=)` starts, queues, runs, cancels and watches runs, marks lost runs and replays events, as `llm_kit.background` does. `RunStore` is the storage interface, implemented by `MemoryRunStore` and the `BackgroundRun` model. The thread executor, the event log and the bus moved here. `RedisBus(url)` and `RedisLogStore(client)` share events between processes. The Django app is `DjangoBackground` on the same engine.
+  - Streaming: `llm_kit.core.streaming.RunServer(threads, background)` does what the SSE endpoints do (stream, watch, cancel) and returns a `Reply`: a status with a JSON body, or events with `reply.sse()`. Another framework writes only the route. `sse()` and `with_keepalive()` moved here.
+  - Wakes: `llm_kit.core.wakes`. Declarations (`wake`, `Wake`, `every`, `cron`, `at`, `PollSource`, `after`) moved here. `Wakes(store, background=, threads=)` fires wakes and runs the ticker as the Django app does: keys, standing threads, limits, budgets, fan-out, depth and pausing after failures. `WakeStore` is the storage interface, implemented by `MemoryWakeStore` and the `WakeLog`/`WakeState` models. A wake's daily budget comes from spend tracked per wake (`SpendKey(scope="wake")`). Under Django, `DjangoWakes` runs on the same engine and the `llm_kit.wakes` names still import.
+  - Settings, keys and budgets your users manage: `llm_kit.core.scoped.service.Scoped` saves and reads scoped values, provider keys tenants and users bring, and their budgets. It applies the same rules as `llm_kit.scoped`: permissions, `target()` for platform admins, validation, key policies, and budgets per tenant, member and user. `setup()` installs one, and calls made for a caller use their saved model, parameters, keys and budgets. `ValuesStore`, `BudgetStore` and `KeyStore` are the storage interfaces. The Memory stores and the `ScopedSetting`, `ScopedBudget` and `ProviderKey` models implement them. Fernet encryption and the settings registry moved into `llm_kit.core.scoped` (`crypto`, `registry`). Platform keys stored with `add_platform_key` come after `CREDENTIALS`. Under Django, `DjangoScoped` runs on the same engine and the `llm_kit.scoped` and `llm_kit.credentials` names still import.
+  - Tools: `llm_kit.core.tools`. The catalogue (`register`, `select`, `for_user`, `for_config`, `all_tools`, `guidance`) and `Caller` moved here, with the same per-caller permission checks. A named permission is checked with `has_perm`, or with `set_permission_check(fn)` for users that are ids. Without Django, agents take tool names and selections from the catalogue, and `run()`/`arun()` take `caller=`. A `ToolCatalogue` adds a framework's own tools through `sources`. Under Django, `DjangoToolCatalogue` adds the tools built from your models on the same engine, and the `llm_kit.tools` names still import.
+  - Media jobs in the background: `tp.start()` / `start_video()` run on the default `Background` (`Background.start_media`). They have progress events, cancelling at the provider, saving to the default storage and lost-run detection, as under Django. `llm_kit.core.media.jobs` holds the job logic. `llm_kit.core.media.webhooks.receive(provider, request)` handles a provider's webhook for any framework. The webhook checks moved to `llm_kit.core.webhooks` and `llm_kit.core.media.webhooks`, and the old names still import. A `RunStore` may add `media_runs(job_id)` so webhooks reach their job.
+  - Subagents in the background: `llm_kit.core.background.subagents.Subagents` (`Background.subagents`) starts them, passes on their limits, answers `check_task`/`cancel_task` and reports their answer to the parent's thread, on any `Background` with a thread store. Under Django, `DjangoSubagents` runs on the same engine.
+
+### Changed
+
+- Django moved to the new `django` extra (also in `all`). A Django project already has Django, so nothing changes there. `asgiref` is now a direct dependency.
+- `RECORD_SINKS` defaults to `None`: `["database", "log"]` under the Django app, as before, and `["log"]` without it.
+- The Standard Webhooks and HMAC checks moved from `llm_kit.media.webhooks` to `llm_kit.runtime.webhooks`, shared by media jobs and wakes. The old names still import.
+- A call made for an `Owner` whose `user` is an id (`Owner(user="u1")`) is now recorded with that user, so their user budgets count it.
+
+### Fixed
+
+- A hand-written tool (`tools.register`) no longer drops the run's callback handlers. Before, models the tool called were invisible to the project's own handlers (`run.add_callback(...)`, tracers). Only llm-kit's recorder is left out, so the tool call is still recorded once ([#55](https://github.com/Teklora-solutions/django-llm-kit/issues/55)).
+
 ## [0.3.0] - 2026-11-17
 
 ### Added

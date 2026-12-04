@@ -25,6 +25,11 @@ class Command(BaseCommand):
         if not specs:
             self.stdout.write('No agents. Declare them in <app>/agents.py with llm_kit.agent("app.name", ...).')
         env = default_env()
+        from llm_kit.wakes import all_wakes
+
+        woken_by: dict[str, list] = {}
+        for wake in all_wakes():
+            woken_by.setdefault(wake.target, []).append(wake)
         for declared in specs:
             spec = effective(declared, env)
             kind = "code" if spec.is_code else f"touchpoint {spec.touchpoint}"
@@ -42,6 +47,9 @@ class Command(BaseCommand):
                 self.stdout.write(f"  tools: {self._tools(spec, account)}")
             if spec.subagents:
                 self.stdout.write(f"  subagents: {', '.join(spec.subagents)}")
+            for wake in woken_by.get(spec.name, ()):
+                when = ", ".join(s.describe() for s in wake.sources)
+                self.stdout.write(f"  woken by: {wake.name} ({when})" + ("" if wake.enabled else " [off]"))
             override = override_for(spec.name)
             if override is not None:
                 changed = [

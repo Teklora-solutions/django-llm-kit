@@ -1,15 +1,11 @@
-"""Options a UI shows for a setting, e.g. the models a saved choice may name."""
+"""Options a UI shows for a setting, e.g. the models a saved choice may name (from the catalogue
+tables; the core lists them from its env's catalogue)."""
 
 from __future__ import annotations
 
+from llm_kit.core.scoped.options import choice_for
 
-def choice_for(tp):
-    """The ``ClientChoice`` that bounds a saved model choice for ``tp``."""
-    from llm_kit.core.touchpoints.policy import ClientChoice
-
-    if isinstance(tp.choice, ClientChoice):
-        return tp.choice
-    return ClientChoice(allow=tp.settable.model_allow if tp.settable is not None else ("*",))
+__all__ = ["choice_for", "model_options"]
 
 
 def model_options(tp, owner=None, limit: int = 200) -> list[dict]:

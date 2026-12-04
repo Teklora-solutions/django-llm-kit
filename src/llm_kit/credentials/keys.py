@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 
 from llm_kit.core.catalogue.fields import normalise_provider
-from llm_kit.core.touchpoints.env import env_api_keys
+from llm_kit.core.touchpoints.env import env_api_keys, source_api_keys
 from llm_kit.runtime.versioned_cache import VersionedCache
 
 logger = logging.getLogger("llm_kit")
@@ -27,19 +27,8 @@ def _load_db_keys() -> dict[str, list[str]]:
 
 
 def _from_source(provider: str) -> list[str]:
-    """``LLM_KIT["CREDENTIALS"]``: ``fn(provider) -> secret | [secrets] | None``, for projects that
-    keep secrets elsewhere (a settings object, a vault, a service-account file path, OAuth tokens)."""
-    from llm_kit import conf
-    from llm_kit.core.graphs import import_target
-
-    path = conf.get("CREDENTIALS")
-    if not path:
-        return []
-    source = import_target(path) if isinstance(path, str) else path
-    found = source(provider)
-    if not found:
-        return []
-    return [found] if isinstance(found, str) else [k for k in found if k]
+    """``LLM_KIT["CREDENTIALS"]``: see ``llm_kit.core.touchpoints.env.source_api_keys``."""
+    return source_api_keys(provider)
 
 
 def api_keys(provider: str) -> list[str]:

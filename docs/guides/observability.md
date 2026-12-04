@@ -49,7 +49,7 @@ Callbacks only enqueue records; a background thread prices and writes them in ba
 
 ## Sinks
 
-`RECORD_SINKS` (default `["database", "log"]`):
+`RECORD_SINKS` (default `["database", "log"]`; [without Django](without-django.md#recording), `["log"]`):
 
 | Sink | Writes |
 |---|---|

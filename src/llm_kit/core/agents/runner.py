@@ -42,6 +42,12 @@ def root_config(spec: AgentSpec, config: dict[str, Any] | None = None, thread_id
     return config
 
 
+def _with_caller(config: dict | None, caller: Any) -> dict | None:
+    from llm_kit.core.touchpoints.touchpoint import with_caller
+
+    return with_caller(config, caller)
+
+
 def _start(name, task, config, env, thread_id, input=None):
     spec = name if isinstance(name, AgentSpec) else get_agent(name)
     env = env or default_env()
@@ -59,9 +65,12 @@ def run(
     thread_id: str | None = None,
     nested: bool = False,
     input: Any = None,
+    caller: Any = None,
 ) -> AgentResult:
-    """``input``: the graph input to use instead of the task as one user message (from run hooks)."""
-    spec, graph, start, config = _start(name, task, config, env, thread_id, input)
+    """``input``: the graph input to use instead of the task as one user message (from run hooks).
+    ``caller`` (an ``Owner``, a ``Caller`` or a user id): who the run is for; catalogue tools,
+    saved settings, keys and budgets follow it."""
+    spec, graph, start, config = _start(name, task, _with_caller(config, caller), env, thread_id, input)
     if nested:
         from llm_kit.core.agents.delegate import drive
 
@@ -80,9 +89,12 @@ async def arun(
     thread_id: str | None = None,
     nested: bool = False,
     input: Any = None,
+    caller: Any = None,
 ) -> AgentResult:
-    """``input``: the graph input to use instead of the task as one user message (from run hooks)."""
-    spec, graph, start, config = _start(name, task, config, env, thread_id, input)
+    """``input``: the graph input to use instead of the task as one user message (from run hooks).
+    ``caller`` (an ``Owner``, a ``Caller`` or a user id): who the run is for; catalogue tools,
+    saved settings, keys and budgets follow it."""
+    spec, graph, start, config = _start(name, task, _with_caller(config, caller), env, thread_id, input)
     if nested:
         from llm_kit.core.agents.delegate import adrive
 

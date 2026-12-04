@@ -42,6 +42,15 @@ from llm_kit.core.touchpoints.structured import parse_as
 
 _registry: dict[str, Touchpoint] = {}
 _lock = threading.Lock()
+# What Touchpoint.start() hands background media to: fn(tp, kind, request, **options) -> run.
+# The Django app installs llm_kit.media.jobs.start; without a framework there is none.
+_background_media: Any = None
+
+
+def set_background_media(start: Any) -> None:
+    """Install what ``Touchpoint.start()`` uses to make media in the background (or ``None``)."""
+    global _background_media
+    _background_media = start
 
 
 def _requested_from(config: RunnableConfig | None) -> str | None:
@@ -61,7 +70,7 @@ class Touchpoint:
     choice: Choice = field(default_factory=ServerChoice)
     requires: dict[str, Any] = field(default_factory=dict)
     description: str = ""
-    backend: str | None = None  # None = LLM_KIT["MODEL_BACKEND"]
+    backend: Any = None  # a name, dotted path or factory; None = LLM_KIT["MODEL_BACKEND"]
     capture: bool | None = None  # store prompts/responses; None = LLM_KIT["CAPTURE_CONTENT"]
     retry: RetryPolicy | None = None  # waits before falling back; None = LLM_KIT["RETRY"]
     daily_budget: Any = None  # USD per day across all its calls; None = no limit
@@ -639,11 +648,20 @@ class Touchpoint:
         params: dict[str, Any] | None = None,
         **request: Any,
     ) -> Any:
-        """Make media of ``kind`` in the background (Django): returns its ``BackgroundRun`` at once,
-        to watch, cancel, or hear about through ``media_job_finished``. See ``llm_kit.media.jobs``."""
-        from llm_kit.media import jobs
+        """Make media of ``kind`` in the background: returns its background run at once, to watch,
+        cancel, or hear about when it ends. It runs on the default ``Background``
+        (``Background.start_media``; the Django app's saves a ``BackgroundRun``). It acts for
+        ``owner`` (an ``Owner``), or ``user``/``tenant``. See ``llm_kit.core.media.jobs``."""
+        if _background_media is None:
+            from llm_kit.core.background.engine import default_background
+            from llm_kit.core.threads.access import Owner
 
-        return jobs.start(
+            if owner is None and (user is not None or tenant is not None):
+                owner = Owner(user=user, tenant=tenant)
+            return default_background().start_media(
+                self, kind, request, params=params, requested=requested, owner=owner, wait=wait
+            )
+        return _background_media(
             self,
             kind,
             request,
@@ -670,7 +688,7 @@ class Touchpoint:
         wait: float | None = None,
         **params: Any,
     ) -> Any:
-        """``video()`` in the background (Django): returns its ``BackgroundRun`` at once."""
+        """``video()`` in the background: returns its background run at once (see ``start``)."""
         request = _drop_none(_video_request(prompt, image, seconds, size, resolution))
         return self.start(
             "video", owner=owner, user=user, tenant=tenant, requested=requested, wait=wait, params=params, **request
@@ -807,7 +825,10 @@ def caller_ids(caller: Any) -> tuple[str, str]:
     """``(user id, tenant id)`` as recorded on calls, "" when unknown, for a ``Caller``, an
     ``Owner`` or a user."""
     user = getattr(caller, "user", caller)
-    user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
+    if isinstance(user, (str, int)) and not isinstance(user, bool):  # an id (``Owner(user="u1")``)
+        user_id = user if user != "" else None
+    else:
+        user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
     tenant = getattr(caller, "tenant_id", None)
     return ("" if user_id is None else str(user_id)), ("" if tenant in (None, "") else str(tenant))
 
@@ -868,7 +889,7 @@ def touchpoint(
     choice: Choice | None = None,
     requires: dict[str, Any] | None = None,
     description: str = "",
-    backend: str | None = None,
+    backend: Any = None,
     capture: bool | None = None,
     retry: RetryPolicy | dict | str | None = None,
     daily_budget: Any = None,
