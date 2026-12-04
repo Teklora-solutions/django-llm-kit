@@ -5,7 +5,7 @@ Backends (``LLM_KIT["MODEL_BACKEND"]`` or ``touchpoint(..., backend=)``):
 * ``litellm``: ``ChatLiteLLM``; with several API keys for a provider, a
   ``ChatLiteLLMRouter`` that spreads calls across them. Needs ``langchain-litellm``.
 * ``langchain``: ``init_chat_model`` with the provider's ``langchain-*`` package.
-* a dotted path to ``fn(ref, params, api_keys) -> BaseChatModel``.
+* ``fn(ref, params, api_keys) -> BaseChatModel``, or a dotted path to one.
 * ``auto`` (default): ``litellm`` when installed, else ``langchain``.
 
 Every model carries the touchpoint in its ``metadata``/``tags``, which tracing
@@ -516,7 +516,10 @@ _factories: dict[str, Factory] = {}
 _factory_lock = threading.Lock()
 
 
-def get_factory(name: str | None) -> Factory:
+def get_factory(name: str | Factory | None) -> Factory:
+    """A model factory: a built-in name, a dotted path, or the factory itself."""
+    if callable(name):
+        return name
     name = name or config.get("MODEL_BACKEND") or "auto"
     if name == "auto":
         name = "litellm" if _litellm_installed() else "langchain"

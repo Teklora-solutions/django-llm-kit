@@ -28,6 +28,20 @@ class LLMKitConfig(AppConfig):
         from llm_kit.touchpoints.env import DjangoEnv
 
         set_default_env(DjangoEnv())
+
+        # Media.save() with no storage given: the STORAGES alias MEDIA_STORAGE names, looked up
+        # on every save so settings overrides apply.
+        from django.core.files.storage import storages
+
+        from llm_kit.core.media.storage import set_default_storage
+
+        set_default_storage(lambda: storages[conf.get("MEDIA_STORAGE") or "default"])
+
+        # Touchpoint.start(): media made in the background, on Django's task runner.
+        from llm_kit.core.touchpoints.touchpoint import set_background_media
+        from llm_kit.media import jobs as media_jobs
+
+        set_background_media(media_jobs.start)
         autodiscover_modules("touchpoints")
         # Recording: sinks from LLM_KIT["RECORD_SINKS"], prices from the catalogue.
         from llm_kit.observability.setup import configure as configure_observability

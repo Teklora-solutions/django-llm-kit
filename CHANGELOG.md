@@ -28,8 +28,16 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - Monitoring by wake: woken runs tag their calls and runs `{"wake": name}`, and every monitoring query (and the JSON API) takes `wake=` as a filter, `by="wake"` / `group_by="wake"`. The admin dashboard has a *By wake* table.
 - `background.start(..., behind_interrupt=True)` and `agents.start(..., behind_interrupt=True)`: with `queue`, a thread stopped at an interrupt counts as busy, so the run waits for the answer.
 
+- `llm_kit.core` installs and runs without Django ([guide](docs/guides/without-django.md)). Touchpoints, agents, media and recording work in a script, a worker or another framework.
+  - `observability.setup()` starts recording without the Django app. `build_sinks` moved into `llm_kit.core.observability`.
+  - `Media.save()` takes any storage with `save(name, file)`. `FileStorage(root)` saves to a folder, and `set_default_storage()` sets the one used when none is given.
+  - `touchpoint(backend=)` takes the factory function itself, as well as a name or dotted path.
+
 ### Changed
 
+- Django moved to the new `django` extra (also in `all`). A Django project already has Django, so nothing changes there. `asgiref` is now a direct dependency.
+- `RECORD_SINKS` defaults to `None`: `["database", "log"]` under the Django app, as before, and `["log"]` without it.
+- `tp.start()` / `start_video()` without the Django app raise `ConfigError` saying so, rather than failing on a Django import.
 - The Standard Webhooks and HMAC checks moved from `llm_kit.media.webhooks` to `llm_kit.runtime.webhooks`, shared by media jobs and wakes. The old names still import.
 
 ## [0.3.0] - 2026-11-17

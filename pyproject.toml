@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "django-llm-kit"
 version = "0.3.0"
-description = "LangGraph and LangChain for Django: model policies, agents and subagents, tools from your models, a model catalogue, cost tracking, monitoring, and streaming APIs."
+description = "LangGraph and LangChain for Django (and plain Python): model policies, agents and subagents, tools from your models, a model catalogue, cost tracking, monitoring, and streaming APIs."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -29,7 +29,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "django>=5.0",
+    "asgiref>=3.7",  # sync/async bridging in the core (Django's own floor for it)
     "langgraph>=1.1.5",  # earlier 1.x break with the langgraph-prebuilt they allow
     "langgraph-checkpoint>=4.3.0",  # writes_sort_key (DjangoSaver)
     "langchain>=1.0",
@@ -44,6 +44,8 @@ Repository = "https://github.com/Teklora-solutions/django-llm-kit"
 Issues = "https://github.com/Teklora-solutions/django-llm-kit/issues"
 
 [project.optional-dependencies]
+# The Django app (INSTALLED_APPS "llm_kit"). Without it, llm_kit.core runs on its own.
+django = ["django>=5.0"]
 drf = ["djangorestframework>=3.15"]
 channels = ["channels>=4.0"]
 litellm = ["langchain-litellm>=0.6"]
@@ -52,9 +54,10 @@ otel = ["opentelemetry-api>=1.20"]
 postgres = ["langgraph-checkpoint-postgres>=3.0", "psycopg-pool>=3.2", "psycopg[binary]>=3.2"]
 redis = ["redis>=5"]
 cron = ["croniter>=2.0"]
-all = ["djangorestframework>=3.15", "channels>=4.0", "langchain-litellm>=0.6", "cryptography>=42", "opentelemetry-api>=1.20", "croniter>=2.0"]
+all = ["django>=5.0", "djangorestframework>=3.15", "channels>=4.0", "langchain-litellm>=0.6", "cryptography>=42", "opentelemetry-api>=1.20", "croniter>=2.0"]
 docs = ["mkdocs-material>=9.5"]
 dev = [
+    "django>=5.0",
     "djangorestframework>=3.15",
     "channels>=4.0",
     "langchain-litellm>=0.6",

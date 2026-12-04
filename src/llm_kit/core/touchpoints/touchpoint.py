@@ -42,6 +42,15 @@ from llm_kit.core.touchpoints.structured import parse_as
 
 _registry: dict[str, Touchpoint] = {}
 _lock = threading.Lock()
+# What Touchpoint.start() hands background media to: fn(tp, kind, request, **options) -> run.
+# The Django app installs llm_kit.media.jobs.start; without a framework there is none.
+_background_media: Any = None
+
+
+def set_background_media(start: Any) -> None:
+    """Install what ``Touchpoint.start()`` uses to make media in the background (or ``None``)."""
+    global _background_media
+    _background_media = start
 
 
 def _requested_from(config: RunnableConfig | None) -> str | None:
@@ -61,7 +70,7 @@ class Touchpoint:
     choice: Choice = field(default_factory=ServerChoice)
     requires: dict[str, Any] = field(default_factory=dict)
     description: str = ""
-    backend: str | None = None  # None = LLM_KIT["MODEL_BACKEND"]
+    backend: Any = None  # a name, dotted path or factory; None = LLM_KIT["MODEL_BACKEND"]
     capture: bool | None = None  # store prompts/responses; None = LLM_KIT["CAPTURE_CONTENT"]
     retry: RetryPolicy | None = None  # waits before falling back; None = LLM_KIT["RETRY"]
     daily_budget: Any = None  # USD per day across all its calls; None = no limit
@@ -641,9 +650,12 @@ class Touchpoint:
     ) -> Any:
         """Make media of ``kind`` in the background (Django): returns its ``BackgroundRun`` at once,
         to watch, cancel, or hear about through ``media_job_finished``. See ``llm_kit.media.jobs``."""
-        from llm_kit.media import jobs
-
-        return jobs.start(
+        if _background_media is None:
+            raise ConfigError(
+                "Starting media in the background needs a framework that runs background work "
+                "(the Django app). Without one, call the blocking method (video(), image(), ...) instead."
+            )
+        return _background_media(
             self,
             kind,
             request,
@@ -868,7 +880,7 @@ def touchpoint(
     choice: Choice | None = None,
     requires: dict[str, Any] | None = None,
     description: str = "",
-    backend: str | None = None,
+    backend: Any = None,
     capture: bool | None = None,
     retry: RetryPolicy | dict | str | None = None,
     daily_budget: Any = None,

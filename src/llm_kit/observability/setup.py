@@ -5,30 +5,21 @@ from __future__ import annotations
 import logging
 
 from llm_kit import conf
-from llm_kit.core.errors import ConfigError
-from llm_kit.core.graphs import import_target
-from llm_kit.core.observability import LogSink, OTelSink, recorder
+from llm_kit.core.observability import recorder
+from llm_kit.core.observability.sinks import build_sinks as core_build_sinks
 
 logger = logging.getLogger("llm_kit.observability")
 
 
 def build_sinks(names) -> list:
-    sinks = []
-    for name in names or []:
-        if name == "database":
-            from llm_kit.observability.sink import DatabaseSink
+    """Core sinks plus the Django app's ``"database"`` sink."""
 
-            sinks.append(DatabaseSink())
-        elif name == "log":
-            sinks.append(LogSink())
-        elif name == "otel":
-            try:
-                sinks.append(OTelSink())
-            except ImportError as e:
-                raise ConfigError("RECORD_SINKS 'otel' needs: pip install opentelemetry-api") from e
-        else:
-            sinks.append(import_target(name)())
-    return sinks
+    def database():
+        from llm_kit.observability.sink import DatabaseSink
+
+        return DatabaseSink()
+
+    return core_build_sinks(names, {"database": database})
 
 
 def configure() -> None:
@@ -39,7 +30,8 @@ def configure() -> None:
     from llm_kit.observability.prices import lookup
 
     enabled = conf.get("OBSERVABILITY")
-    sinks = build_sinks(conf.get("RECORD_SINKS")) if enabled else []
+    names = conf.get("RECORD_SINKS")
+    sinks = build_sinks(["database", "log"] if names is None else names) if enabled else []
     observers = [observe, spend.observe]
     counter = None
     if spend_counter.enabled():  # every process's spend, through the cache (Redis, Memcached)

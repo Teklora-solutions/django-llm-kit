@@ -14,12 +14,15 @@ pip install "django-llm-kit[all]"
 
 | Extra | Adds | Needed for |
 |---|---|---|
+| `django` | Django 5.0+ | the Django app (a Django project already has it) |
 | `drf` | Django REST Framework | the REST API, monitoring and tools endpoints |
 | `channels` | Django Channels | the WebSocket consumer |
 | `litellm` | `langchain-litellm` | the default model backend (every provider through one dependency) |
 | `crypto` | `cryptography` | provider keys stored encrypted in the database |
 | `otel` | OpenTelemetry API | the `otel` record sink |
 | `postgres` | `langgraph-checkpoint-postgres`, `psycopg` | `CHECKPOINTER = "postgres"` |
+
+Without Django, `llm_kit.core` runs on its own: see [Without Django](guides/without-django.md).
 
 Without `litellm`, touchpoints use LangChain's `init_chat_model`, which needs the provider's own `langchain-*` package (for example `langchain-anthropic`).
 

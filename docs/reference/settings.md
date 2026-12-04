@@ -105,7 +105,7 @@ LLM_KIT = {
 | Key | Default | Meaning |
 |---|---|---|
 | `OBSERVABILITY` | `True` | record calls, runs and tool calls |
-| `RECORD_SINKS` | `["database", "log"]` | `database`, `log`, `otel`, or dotted paths to sink classes |
+| `RECORD_SINKS` | `["database", "log"]` (without Django: `["log"]`) | `database`, `log`, `otel`, or dotted paths to sink classes |
 | `CAPTURE_CONTENT` | `False` | store prompts and responses (per touchpoint: `capture=`) |
 | `CONTENT_RETENTION_DAYS` | `7` | captured content kept this long by `llm_kit_prune` |
 | `CALL_RETENTION_DAYS` | `90` | calls, runs and tool calls kept this long by `llm_kit_prune` |

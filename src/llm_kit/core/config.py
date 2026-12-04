@@ -50,7 +50,8 @@ DEFAULTS: dict[str, Any] = {
     # Observability: record every model call, tool call and run.
     "OBSERVABILITY": True,
     # Where records go: "database" (Django app), "log", "otel", or dotted paths to sink classes.
-    "RECORD_SINKS": ["database", "log"],
+    # None: ["database", "log"] under the Django app, ["log"] without it.
+    "RECORD_SINKS": None,
     # Store prompts/responses (off: only hashes). Per touchpoint: touchpoint(..., capture=True).
     "CAPTURE_CONTENT": False,
     # Days to keep captured content and call rows (used by llm_kit_prune).
