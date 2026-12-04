@@ -24,7 +24,7 @@ Use LangGraph and LangChain in Django the Django way. Declare your models, agent
 pip install "django-llm-kit[all]"   # django + drf + channels + litellm + crypto + otel; or pick extras
 ```
 
-Not using Django? The engine (touchpoints, agents, media, recording) runs without it: `pip install django-llm-kit` and see [Without Django](https://teklora-solutions.github.io/django-llm-kit/guides/without-django/).
+Not using Django? `llm_kit.core` runs without it: touchpoints, agents and their tools, media (background jobs too), recording and budgets, threads, background runs and streaming, wakes, and the settings, keys and budgets your users manage. `pip install django-llm-kit` and see [Without Django](https://teklora-solutions.github.io/django-llm-kit/guides/without-django/).
 
 Requires Python 3.11+, Django 5.0+, LangGraph 1.1.5+ and LangChain 1.0+ (langchain-core 1.2.5+).
 

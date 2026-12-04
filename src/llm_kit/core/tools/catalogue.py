@@ -75,9 +75,11 @@ class ToolEntry:
 
     def _inner_config(self, caller: Caller, config: Any) -> dict:
         config = dict(config or {})
-        # Hand-written tools read the caller with tools.caller_from(config); no second recorded call.
+        # Hand-written tools read the caller with tools.caller_from(config). The kit's recorder is
+        # left out (the tool call is recorded once, by the outer tool), your own handlers stay:
+        # models the tool calls are seen by them, nested under the tool's run.
         config["configurable"] = {**(config.get("configurable") or {}), CONFIG_KEY: caller}
-        config["callbacks"] = []
+        config["callbacks"] = _without_recorder(config.get("callbacks"))
         return config
 
     def execute(self, caller: Caller, config: Any, kwargs: dict) -> Any:
@@ -121,6 +123,24 @@ class ToolEntry:
             coroutine=arun,
             metadata=metadata,
         )
+
+
+def _without_recorder(callbacks: Any) -> Any:
+    """``callbacks`` (a list or a callback manager) without llm-kit's own recorder."""
+    from langchain_core.callbacks import BaseCallbackManager
+
+    from llm_kit.core.observability.handler import ObservabilityHandler
+
+    def keep(handlers: list) -> list:
+        return [h for h in handlers if not isinstance(h, ObservabilityHandler)]
+
+    if callbacks is None:
+        return []
+    if isinstance(callbacks, BaseCallbackManager):
+        manager = callbacks.copy()
+        manager.handlers, manager.inheritable_handlers = keep(manager.handlers), keep(manager.inheritable_handlers)
+        return manager
+    return keep(list(callbacks))
 
 
 def _frozen(value: Any) -> frozenset | None:

@@ -108,6 +108,8 @@ A background run belongs to its thread, not to the request that started it. Clos
 
 [Background media jobs](media.md#background-jobs), such as a video, are background runs too, with `kind="media"` and no thread. They are watched, listed and cancelled the same way, by whoever started them. Their `to_json()` has `"kind"`.
 
+Without Django, `llm_kit.core.background.Background` and `llm_kit.core.streaming.RunServer` do the same on stores of your own. See [Without Django](without-django.md#background-runs).
+
 Start one with `"background": true` in any run payload (SSE, REST, WebSocket), or from code:
 
 ```python

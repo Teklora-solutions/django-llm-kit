@@ -50,6 +50,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
 - The Standard Webhooks and HMAC checks moved from `llm_kit.media.webhooks` to `llm_kit.runtime.webhooks`, shared by media jobs and wakes. The old names still import.
 - A call made for an `Owner` whose `user` is an id (`Owner(user="u1")`) is now recorded with that user, so their user budgets count it.
 
+### Fixed
+
+- A hand-written tool (`tools.register`) no longer drops the run's callback handlers. Before, models the tool called were invisible to the project's own handlers (`run.add_callback(...)`, tracers). Only llm-kit's recorder is left out, so the tool call is still recorded once ([#55](https://github.com/Teklora-solutions/django-llm-kit/issues/55)).
+
 ## [0.3.0] - 2026-11-17
 
 ### Added

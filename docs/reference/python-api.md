@@ -84,6 +84,24 @@ The names below are the supported public API. Anything else, in particular `llm_
 | `access.adopt_session_threads(request, user=None)` | move a visitor's threads to a user |
 | `graphs.get_checkpointer()` | the configured checkpointer |
 
+## `llm_kit.core` (without Django)
+
+The same engine without Django. See [Without Django](../guides/without-django.md). Under Django, the `llm_kit.*` names above run on these.
+
+| Module | Names |
+|---|---|
+| `llm_kit.core` | `setup(settings=None, *, catalogue=None, overrides=None, rate_limit_store=None, breaker_store=None, sinks=None, observers=None, spend_seed=None, spend_counter=None, scoped=None) -> LocalEnv`; `llm_kit.core.local.LocalEnv` (`lookup`, `refs`, `prices`, `api_keys`, `sync_catalogue`, `for_caller`) |
+| `llm_kit.core.agents` | `agent(...)`, `run(name, task, *, config=None, thread_id=None, caller=None)`, `arun(...)`, `AgentEnv` (override `named_tools`, `permitted`, `graph`, `start_detached`, ...), `set_default_env(env)` |
+| `llm_kit.core.tools` | `register(tool, *, permission, category="custom", guidance="", timeout=None)`, `select(*, names, categories, kinds)`, `for_user(user, tenant=…)`, `for_config(config)`, `all_tools()`, `entries_for(user)`, `catalogue()`, `guidance(tools)`, `Caller`, `caller_for`, `caller_from(config)`, `AUTHENTICATED`, `PUBLIC`, `set_permission_check(fn)`, `ToolCatalogue(sources=)`, `ToolEntry`, `ToolSelection`, `set_default_catalogue` |
+| `llm_kit.core.threads` | `Threads(store=None, graphs=None)` (`create`, `open`, `get`, `for_owner`, `adopt`, `touch`, `delete`), `Owner(user=, visitor=, tenant=, staff=)`, `NOBODY`, `NotAllowed`, `ThreadNotFound`; the store: `ThreadStore`, `MemoryThreadStore`, `ThreadRecord`, `KeyTaken` |
+| `llm_kit.core.background` | `Background(store=None, *, graphs=None, threads=None, executor=None, on_finished=None)` (`start`, `astart`, `advance`, `start_media`, `notify_media`, `execute`, `cancel`, `get_run`, `watch`, `refresh`, `subagents`), `RunBusy`, `RunNotFound`, `set_default_background`, `default_background`; the store: `RunStore` (optional `media_runs`), `MemoryRunStore`, `RunRecord`, `Conflict`; `bus.RedisBus(url)`, `bus.set_bus`, `log.RedisLogStore(client)`, `log.set_log_store`, `executors.register(name, fn)`, `executors.join(run_id, timeout)`; `subagents.Subagents` |
+| `llm_kit.core.streaming` | `RunServer(threads, background)` (`stream`, `watch`, `cancel`) returning a `Reply` (`status`, `body`, `events`, `sse()`), `sse(events)`, `with_keepalive(events, interval)` |
+| `llm_kit.core.wakes` | the declarations (`wake`, `Wake`, `every`, `cron`, `at`, `after`, `Source`, `PollSource`), `Wakes(store=None, *, background=None, threads=None, on_paused=None)` (`fire`, `afire`, `tick`, `pause`, `resume`, `last_tick`), `set_default_wakes`, `set_default_timezone`; the store: `WakeStore`, `MemoryWakeStore`, `Duplicate` |
+| `llm_kit.core.scoped` | `Settable`, `Param`, `Setting`, `KeyPolicy`, `SCOPES`; `registry.register(setting)`, `registry.definition(key, touchpoint="")`, `registry.definitions(...)`; `service.Scoped(values=None, budgets=None, keys=None)` (`can_edit`, `target`, `value`, `save`, `clear`, `set_budget`, `remove_budget`, `list_budgets`, `member_overrides`, `add_key`, `add_platform_key`, `list_keys`, `test_key`, `remove_key`, `env(base, caller)`), `service.default_scoped`, `service.set_default_scoped`, `NotPermitted`, `UnknownSetting`, `KeyRefused`; the stores: `store.ValuesStore`, `store.BudgetStore`, `store.KeyStore` and their `Memory*` versions; `crypto.encrypt`, `crypto.decrypt`, `crypto.rotate` |
+| `llm_kit.core.media` | as `llm_kit.media` above, plus `FileStorage(root)`, `set_default_storage(storage)`; `jobs.pack`, `jobs.unpack`; `webhooks.receive(provider, request, notify=None) -> status`, `webhooks.submit_params`, `webhooks.expected` |
+| `llm_kit.core.webhooks` | `verified(request, config)`, `verify_standard`, `verify_hmac`, `config_problem(config)`, `value_at(body, path)` |
+| `llm_kit.core.observability` | `setup(sinks=None, *, price_lookup=None, observers=None)`, `flush()`, `build_sinks(names)`, `LogSink` |
+
 ## Models
 
 `llm_kit.models`: `Thread`, `BackgroundRun`, `RateLimit`, `LLMCall`, `LLMRun`, `ToolCall`, `ToolProposal`, `TouchpointOverride`, `WakeLog`, `WakeState`, `AgentOverride`, `ProviderKey`, `AlertRule`, `AlertEvent`, the `Catalogue*` tables and the `Checkpoint*` tables. All are registered in the admin.

@@ -8,6 +8,8 @@ So far an agent works when someone asks it to: a chat message, an API call, `age
 
 A wake starts the agent as a [background run](streaming.md#background-runs), so everything those have still applies: the executor (`RUN_EXECUTOR`), the per-thread queue, [interrupts](streaming.md#human-in-the-loop) that wait for a person's approval, budgets, watching and cancelling.
 
+Without Django, `llm_kit.core.wakes` declares and fires wakes the same way. Model, signal and webhook sources are Django's. See [Without Django](without-django.md#wakes).
+
 ## Declaring a wake
 
 Put wakes next to your agents, in `<app>/agents.py` or `<app>/wakes.py`. Both are imported at start-up, and a wake whose agent or graph doesn't exist stops start-up with an error.
