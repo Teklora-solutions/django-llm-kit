@@ -73,7 +73,41 @@ print(result.text)
 
 `backend=` takes a built-in name (`"litellm"`, `"langchain"`), a dotted path, or the factory function itself: `fn(ref, params, api_keys) -> BaseChatModel`.
 
-Agents take tool objects. Tool names (the catalogue of tools built from your models) need the Django app. Checkpoints stay in memory: a thread lasts as long as the process. For your own storage, pass an `AgentEnv` whose `graph()` builds with your checkpointer (`llm_kit.core.agents.build(spec, checkpointer)`).
+Agents take tool objects, names from the tool catalogue, or a selection of it (see [Tools](#tools)). Checkpoints stay in memory: a thread lasts as long as the process. For your own storage, pass an `AgentEnv` whose `graph()` builds with your checkpointer (`llm_kit.core.agents.build(spec, checkpointer)`).
+
+## Tools
+
+The tool catalogue works as the Django app's: tools behind permissions, and each run gets the ones its caller may use. Register hand-written tools, then give agents names or a selection:
+
+```python
+import functools
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
+from llm_kit.core import tools
+from llm_kit.core.threads import Owner
+
+@functools.partial(tools.register, permission="crm.view_lead", category="crm",
+                   guidance="- Score a lead with lead_score before suggesting a follow-up.")
+@tool
+def lead_score(lead_id: int, config: RunnableConfig) -> str:
+    """Score a lead."""
+    caller = tools.caller_from(config)          # set by the server, never by the model
+    return score(lead_id, org=caller.tenant_id)
+
+tools.set_permission_check(lambda user, permission: permission in roles_of(user))
+
+agent("crm.helper", ..., tools=tools.select(categories=["crm"]))      # or tools=["lead_score"]
+run("crm.helper", "How warm is lead 7?", caller=Owner(user=user_id, tenant=org_id))
+llm.bind_tools(tools.for_user(Owner(user=user_id, tenant=org_id)))    # outside an agent
+```
+
+The permissions are the Django app's. A named permission is checked with the user's `has_perm`, or with your `set_permission_check` function when the user has no `has_perm` (a user id, for example). Without either, it is refused. The other permissions are:
+
+- `tools.AUTHENTICATED`: any signed-in user.
+- `tools.PUBLIC`: anyone, including visitors and runs with no user.
+- A function that takes the user.
+
+Tools that aren't bound to a caller (`tools.all_tools()`, for a `ToolNode` built once) check the run's caller on every call. Pass `caller=` to `run()`/`arun()`, or put it in the config with `with_caller(config, owner)`. The catalogue is a `ToolCatalogue`. A framework adds its own tools through `sources`, as the Django app adds tools built from your models.
 
 ## Threads
 
@@ -270,4 +304,4 @@ These use the database, the cache or Django's request handling. Another framewor
 - The ready-made settings, keys and budgets endpoints and template tags (`llm/api/settings/`, `{% llm_kit_settings %}`)
 - Monitoring queries, alerts and the admin
 
-The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits), and the catalogue, thread, run, wake, scoped-values, budget and key stores. The Django app is one implementation of each.
+The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits), and the catalogue, tool catalogue, thread, run, wake, scoped-values, budget and key stores. The Django app is one implementation of each.

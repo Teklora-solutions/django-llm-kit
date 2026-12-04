@@ -29,6 +29,12 @@ class LLMKitConfig(AppConfig):
 
         set_default_env(DjangoEnv())
 
+        # Tools: llm_kit.core.tools.register() and select() use the catalogue with model tools.
+        from llm_kit.core.tools import set_default_catalogue
+        from llm_kit.tools.registry import tool_catalogue
+
+        set_default_catalogue(tool_catalogue)
+
         # Media.save() with no storage given: the STORAGES alias MEDIA_STORAGE names, looked up
         # on every save so settings overrides apply.
         from django.core.files.storage import storages

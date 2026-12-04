@@ -13,23 +13,34 @@ from llm_kit.core.errors import ConfigError
 
 
 class AgentEnv:
-    """Defaults for running without a framework: tool objects only, in-memory checkpoints."""
+    """Defaults for running without a framework: tools from the default catalogue
+    (``llm_kit.core.tools``), in-memory checkpoints."""
 
     def __init__(self) -> None:
         self._graphs: dict[str, Any] = {}
         self._lock = threading.Lock()
 
     def named_tools(self, names: Sequence[str], config: Any) -> list[BaseTool]:
-        """Tools from a catalogue by name, for the run's caller."""
-        raise ConfigError(f"Tool names {list(names)} need a tool catalogue; pass tool objects instead.")
+        """Tools from the catalogue by name, for the run's caller."""
+        from llm_kit.core.tools import default_catalogue
+
+        catalogue = default_catalogue()
+        unknown = sorted(n for n in names if catalogue.get(n) is None)
+        if unknown:
+            raise ConfigError(f"No tools named {unknown} in the catalogue (llm_kit.core.tools.register).")
+        return catalogue.for_config(config, names=set(names))
 
     def permitted(self, tools: Sequence[BaseTool], config: Any) -> list[BaseTool]:
         """The tools the run's caller may use (catalogue tools are checked; others pass)."""
-        return list(tools)
+        from llm_kit.core.tools import default_catalogue
+
+        return default_catalogue().permitted(tools, config)
 
     def guidance(self, tools: Sequence[BaseTool]) -> str:
         """System-prompt lines about these tools."""
-        return ""
+        from llm_kit.core.tools import default_catalogue
+
+        return default_catalogue().guidance(tools)
 
     def prompt_vars(self, config: Any) -> dict[str, Any]:
         """Values for prompt templates beyond date/now/agent (e.g. user, tenant)."""

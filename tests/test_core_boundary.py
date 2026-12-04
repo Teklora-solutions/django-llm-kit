@@ -581,3 +581,82 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_tool_catalogue_per_caller_without_django():
+    result = run_isolated(
+        BLOCK_DJANGO
+        + """
+import functools
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
+from llm_kit.core import config, tools
+from llm_kit.core.agents import agent
+from llm_kit.core.agents.runner import run
+from llm_kit.core.errors import ConfigError
+from llm_kit.core.threads import Owner
+from llm_kit.core.touchpoints import touchpoint
+
+config.configure({"RECORD_SINKS": []})
+seen = []
+
+@functools.partial(tools.register, permission="crm.view", category="crm", guidance="- Score leads with lead_score.")
+@tool
+def lead_score(lead_id: int, config: RunnableConfig) -> str:
+    "Score a lead."
+    caller = tools.caller_from(config)
+    seen.append((lead_id, caller.user_id, caller.tenant_id))
+    return "42"
+
+@functools.partial(tools.register, permission=tools.PUBLIC)
+@tool
+def clock() -> str:
+    "The time."
+    return "noon"
+
+tools.set_permission_check(lambda user, permission: (user, permission) == ("alice", "crm.view"))
+alice, bob, visitor = Owner(user="alice", tenant="acme"), Owner(user="bob"), Owner(visitor="v1")
+
+# Each caller gets the tools they may use; named permissions go through the check given.
+assert {e.name for e in tools.entries_for(alice)} == {"lead_score", "clock"}
+assert {e.name for e in tools.entries_for(bob)} == {"clock"}
+assert {e.name for e in tools.entries_for(visitor)} == {"clock"}
+assert "Score leads" in tools.guidance(tools.for_user(alice))
+
+# An unbound tool checks the run's caller on every call.
+unbound = {t.name: t for t in tools.all_tools()}["lead_score"]
+refused = unbound.invoke({"lead_id": 1}, config={"configurable": {tools.CONFIG_KEY: bob}})
+assert refused.startswith("Refused"), refused
+assert unbound.invoke({"lead_id": 1}, config={"configurable": {}}) == tools.NO_CALLER
+
+# An agent with a selection: the run's caller decides which tools it gets, and the tool sees them.
+replies = iter([
+    AIMessage(content="", tool_calls=[{"name": "lead_score", "args": {"lead_id": 7}, "id": "c1"}]),
+    AIMessage(content="It scores 42."),
+])
+
+class Fake(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+touchpoint("solo.tools", default="ollama/llama3", backend=lambda ref, params, keys: Fake(messages=replies))
+agent("solo.crm", description="d", touchpoint="solo.tools", tools=tools.select(categories=["crm"]), prompt="Help.")
+assert run("solo.crm", "score lead 7", caller=alice).text == "It scores 42."
+assert seen == [(7, "alice", "acme")], seen
+assert tools.select(categories=["crm"])({"configurable": {tools.CONFIG_KEY: bob}}) == []
+assert tools.select(names=["nope"]).unknown_names() == ["nope"]
+
+# Tools by name come from the catalogue; an unknown name says so.
+agent("solo.named", description="d", touchpoint="solo.tools", tools=["nope"], prompt="Help.")
+try:
+    run("solo.named", "x", caller=alice)
+    raise AssertionError("an unknown tool name ran")
+except ConfigError as e:
+    assert "nope" in str(e)
+print("ok")
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
