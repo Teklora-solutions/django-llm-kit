@@ -76,7 +76,12 @@ class LLMKitConfig(AppConfig):
         set_agent_env(DjangoAgentEnv())
         # agent(..., wakes=[wakes.Wake(...)]): declared with the agent, every time it is declared.
         from llm_kit.core.agents.spec import all_agents, on_register
+        from llm_kit.core.wakes.engine import set_default_wakes
+        from llm_kit.wakes import schedules as wake_schedules  # noqa: F401  (TIME_ZONE for schedules)
+        from llm_kit.wakes.fire import engine as wake_engine
         from llm_kit.wakes.spec import declare_agent_wakes
+
+        set_default_wakes(wake_engine)  # sources fire into WakeLog / WakeState
 
         on_register(declare_agent_wakes)
         for declared_early in all_agents():  # agents imported before this point

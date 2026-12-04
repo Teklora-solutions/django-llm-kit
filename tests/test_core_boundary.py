@@ -367,3 +367,88 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_wakes_fire_tick_chain_and_pause_without_django():
+    result = run_isolated(
+        BLOCK_DJANGO
+        + """
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import START, END, MessagesState, StateGraph
+from langchain_core.messages import AIMessage
+from llm_kit.core import config
+from llm_kit.core.background import Background, executors
+from llm_kit.core.graphs import GraphRegistry
+from llm_kit.core.observability.spend import spend
+from llm_kit.core.threads import Owner
+from llm_kit.core.wakes import Wakes, after, every, set_default_wakes, wake
+
+def reply(state):
+    return {"messages": [AIMessage(content="did: " + state["messages"][-1].content)]}
+
+b = StateGraph(MessagesState)
+b.add_node("reply", reply)
+b.add_edge(START, "reply")
+b.add_edge("reply", END)
+saver = InMemorySaver()
+config.configure({"STREAM_MODES": ["updates"], "WAKE_PAUSE_AFTER": 2})
+reg = GraphRegistry(targets=lambda: {"chat": b}, checkpointer=lambda: saver)
+
+bg = Background(graphs=reg)
+engine = Wakes(background=bg)
+set_default_wakes(engine)  # where sources (after(), schedules) fire
+
+# The ticker: a slot fires once, however many tickers run.
+wake("x.hourly", graph="chat", when=every("1h"), task="hourly round", thread="new")
+T0 = datetime(2026, 12, 4, 10, 20, tzinfo=UTC)
+assert engine.tick(T0) == []
+stale = engine.ensure_states(T0)
+made = engine.tick(T0 + timedelta(hours=1))
+assert [log.outcome for log in made] == ["started"] and made[0].at.hour == 11
+engine.load_states = lambda now: stale  # a second ticker that read before the first claimed
+assert engine.tick(T0 + timedelta(hours=1)) == []
+del engine.load_states
+assert executors.join(made[0].run.run_id, 10)
+
+# A key makes a repeat harmless; a chained wake runs after the first one's run.
+wake("x.first", graph="chat", when=every("1d"), task="first {data[n]}", thread="new")
+wake("x.second", graph="chat", when=after(wake="x.first"), task="review: {data[summary]}", thread="new")
+first = engine.fire("x.first", {"n": 1}, key="evt-1")
+assert first.outcome == "started" and engine.fire("x.first", {"n": 1}, key="evt-1") is None
+assert executors.join(first.run.run_id, 10)
+second = [log for log in engine.store.logs if log.wake == "x.second"]
+assert len(second) == 1 and second[0].depth == 1, second
+assert second[0].data["summary"] == "did: first 1"
+assert executors.join(second[0].run.run_id, 10)
+
+# Standing threads: one per wake and user, and a second event queues behind a busy run.
+held = Background(graphs=reg, executor=lambda run_id: None)
+desk = Wakes(background=held)
+wake("x.desk", graph="chat", when=every("1d"), task="desk", act_as="u1")
+one, two = desk.fire("x.desk"), desk.fire("x.desk")
+assert (one.outcome, two.outcome) == ("started", "queued")
+assert one.run.thread_id == two.run.thread_id and one.run.user_id == "u1"
+
+# Limits, budgets and pausing after failures in a row.
+wake("x.capped", graph="chat", when=every("1d"), task="t", thread="new", limit="1/h")
+assert [desk.fire("x.capped").outcome for _ in range(2)] == ["started", "limited"]
+wake("x.priced", graph="chat", when=every("1d"), task="t", thread="new", budget=0.5)
+assert desk.fire("x.priced").outcome == "started"
+spend.observe(SimpleNamespace(status="ok", cost=Decimal("0.6"), tags={"wake": "x.priced"}, touchpoint="", key_owner=""))
+over = desk.fire("x.priced")
+assert over.outcome == "refused" and "budget" in over.error, over
+paused = []
+desk.on_paused.append(lambda **kw: paused.append(kw["wake"]))
+wake("x.flaky", graph="chat", when=every("1d"), task=lambda e: 1 / 0, thread="new")
+assert [desk.fire("x.flaky").outcome for _ in range(3)] == ["error", "error", "paused"]
+assert paused == ["x.flaky"]
+desk.resume("x.flaky")
+assert desk.store.get_state("x.flaky").enabled
+print("ok")
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

@@ -156,6 +156,32 @@ def respond(reply):
 
 `server.stream(body, owner, thread_id=None)` takes the same body as the Django endpoints (`message`, `input`, `resume`, `model`, `config`, and `background`/`queue`), and `server.cancel(run_id, owner)` stops a background run. The events are those in the [streaming guide](streaming.md).
 
+## Wakes
+
+Agents that start work on their own: *when this happens, give this agent this task*. Declare wakes as in the [wakes guide](wakes.md); a `Wakes` engine fires them as background runs:
+
+```python
+from llm_kit.core import wakes
+from llm_kit.core.wakes import after, cron, every
+
+wakes.wake("billing.morning", agent="billing.clerk", when=cron("0 9 * * mon-fri"),
+           task="Chase invoices overdue by more than a week.", act_as=bot_user_id, limit="1/h")
+wakes.wake("billing.review", agent="billing.manager", when=after(wake="billing.morning"),
+           task="Review what the clerk did: {data[summary]}", budget=2)
+
+engine = wakes.Wakes(background=runs, threads=threads, on_paused=[alert])
+wakes.set_default_wakes(engine)        # where sources fire
+
+engine.tick()                          # every minute (cron, a scheduler, a loop): schedules and polls
+engine.fire("billing.inbox", {"text": text}, key=message_id)   # from a queue consumer, a webhook route
+```
+
+Everything the Django app does applies: keys that drop repeats, standing threads per wake and user, `busy="queue"` / `"skip"`, never starting over an unanswered question, `for_each` fan-out, `limit`, a daily `budget` (from recorded spend: calls of woken runs are tagged with the wake), `WAKE_MAX_DEPTH`, and pausing after `WAKE_PAUSE_AFTER` failures in a row (`engine.resume(name)` switches it back on). `act_as` is a user id here (the Django app looks up a username). Naive datetimes and `cron()` without `tz=` are UTC unless you call `wakes.set_default_timezone(...)`.
+
+Events and state are kept in memory. For several processes (or tickers), give `Wakes` a shared `WakeStore`: an event log whose non-empty `key` is unique per wake, and a state per wake whose `update_state(name, expect={...}, ...)` changes it only if the `expect` fields still hold. That compare-and-set is how two tickers never fire the same slot. The `WakeLog` and `WakeState` models and `llm_kit.wakes.fire.DjangoWakeStore` show how.
+
+Model, signal and webhook sources (`on_save`, `on_delete`, `on_signal`, `on_webhook`) are the Django app's; elsewhere, call `engine.fire` from your own hooks or write a `Source`.
+
 ## Recording
 
 `setup` starts the recorder. To start it on its own, or with other sinks:
@@ -188,9 +214,10 @@ A storage is anything with `save(name, file) -> name`, so a Django storage or yo
 These use the database, the cache or Django's request handling. Another framework would need its own versions:
 
 - `DjangoSaver` (checkpoints in your database), and the ready-made endpoints (SSE views, DRF, Channels)
-- Media jobs in the background (`tp.start()` / `start_video()`), subagents that run in the background, wakes
+- Media jobs in the background (`tp.start()` / `start_video()`), subagents that run in the background
+- Wakes from model saves, signals and webhook routes (`on_save`, `on_delete`, `on_signal`, `on_webhook`), and the admin's wake controls
 - Tools built from your models, and agent overrides made in the admin
 - Provider keys stored encrypted in the database, and settings, keys and budgets your users manage
 - Monitoring queries, alerts and the admin
 
-The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits), and the catalogue, thread and run stores. The Django app is one implementation of each.
+The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits), and the catalogue, thread, run and wake stores. The Django app is one implementation of each.

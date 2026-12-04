@@ -31,7 +31,7 @@ REFRESH = 30.0  # seconds between reads of the recorded total
 
 @dataclass(frozen=True)
 class SpendKey:
-    scope: str = ""  # "" everyone | "tenant" | "user" | "member" (one user within one tenant)
+    scope: str = ""  # "" everyone | "tenant" | "user" | "member" (one user within one tenant) | "wake"
     scope_id: str = ""  # the tenant's or user's id; for "member": "<tenant id>:<user id>"
     touchpoint: str = ""  # "" = every touchpoint
     period: str = "day"
@@ -46,6 +46,8 @@ class SpendKey:
             return str(getattr(call, "tenant", "")) == self.scope_id
         if self.scope == "user":
             return str(getattr(call, "user", "")) == self.scope_id
+        if self.scope == "wake":  # the calls of runs a wake started (tagged {"wake": name})
+            return str((getattr(call, "tags", None) or {}).get("wake", "")) == self.scope_id
         if self.scope == "member":
             return f"{getattr(call, 'tenant', '')}:{getattr(call, 'user', '')}" == self.scope_id
         return True

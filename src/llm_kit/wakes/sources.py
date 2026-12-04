@@ -9,15 +9,17 @@ never breaks the code that saved.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
 from typing import Any
 
 from django.db import transaction
 from django.db.models import signals as model_signals
 
-from llm_kit.wakes.spec import Source
+from llm_kit.core.wakes.sources import after
+from llm_kit.core.wakes.spec import Source
 
 logger = logging.getLogger("llm_kit")
+
+__all__ = ["after", "on_delete", "on_save", "on_signal"]
 
 
 def _label(model) -> str:
@@ -134,80 +136,3 @@ class on_signal(_SignalSource):  # noqa: N801
             return None
         data = dict(self.data(**kwargs)) if self.data else {}
         return data, str(self.key(**kwargs)) if self.key else ""
-
-
-class after(Source):  # noqa: N801
-    """Another background run finished: chain one agent's work into the next.
-
-    ``after("billing.clerk")``: a run of that agent (or graph) finished; ``after(wake="billing.inbox")``:
-    a run that wake started finished. ``status``: the final statuses that count (``done``,
-    ``interrupted``, ``error``, ``cancelled``, ``lost``).
-
-    ``event.data``: ``run_id``, ``graph``, ``status``, ``thread_id``, ``error`` and ``summary`` (the
-    run's last answer, cut to 2,000 characters). Each run wakes it once (its key is the run id).
-    A run started by a wake passes its depth on, so wakes that wake each other stop at
-    ``WAKE_MAX_DEPTH``.
-    """
-
-    kind = "after"
-
-    def __init__(self, name: str | None = None, *, wake: str | None = None, status: Iterable[str] = ("done",)):
-        if bool(name) == bool(wake):
-            from llm_kit.core.errors import ConfigError
-
-            raise ConfigError("after() takes an agent or graph name, or wake=, not both.")
-        self.name, self.wake, self.status = name, wake, frozenset(status)
-        self._fire: Callable | None = None
-        self._uid = f"llm_kit.wakes:{id(self)}"
-
-    def describe(self) -> str:
-        return f"after {self.name or 'wake ' + self.wake}"
-
-    def connect(self, fire) -> None:
-        from llm_kit.background.signals import run_finished
-
-        self._fire = fire
-        run_finished.connect(self._receive, weak=False, dispatch_uid=self._uid)
-
-    def disconnect(self) -> None:
-        from llm_kit.background.signals import run_finished
-
-        run_finished.disconnect(dispatch_uid=self._uid)
-        self._fire = None
-
-    def _receive(self, sender=None, run=None, status="", result=None, error="", **kwargs) -> None:
-        fire = self._fire
-        if fire is None or run is None or status not in self.status:
-            return
-        context = run.context or {}
-        if self.name and run.graph != self.name:
-            return
-        if self.wake and context.get("wake") != self.wake:
-            return
-        depth = int(context.get("wake_depth", 0)) + 1 if context.get("wake") else 0
-        data = {
-            "run_id": str(run.pk),
-            "graph": run.graph,
-            "status": status,
-            "thread_id": str(run.thread_id) if run.thread_id else None,
-            "error": error or "",
-            "summary": _summary(run),
-        }
-        fire(data=data, key=f"run:{run.pk}", depth=depth)
-
-
-def _summary(run) -> str:
-    """The run's last answer: the newest AI message on its thread, cut."""
-    if run.thread_id is None:
-        return ""
-    try:
-        from llm_kit.runtime.graphs import get_graph
-
-        state = get_graph(run.graph).get_state(run.thread.config)
-        for message in reversed((state.values or {}).get("messages") or []):
-            if getattr(message, "type", "") == "ai" and message.content:
-                text = message.content if isinstance(message.content, str) else str(message.content)
-                return text[:2000]
-    except Exception:  # noqa: BLE001 - a summary is a convenience
-        logger.debug("No summary for run %s", run.pk, exc_info=True)
-    return ""
