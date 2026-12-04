@@ -178,3 +178,91 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_setup_wires_catalogue_keys_limits_breaker_and_budgets_without_django():
+    result = run_isolated(
+        BLOCK_DJANGO
+        + """
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+import llm_kit.core
+from llm_kit.core import observability
+from llm_kit.core.errors import BudgetExceeded
+from llm_kit.core.touchpoints import touchpoint
+from llm_kit.core.touchpoints.env import default_env
+from llm_kit.core.touchpoints.ratelimit import RateLimited
+
+used = []
+
+def fake(ref, params, api_keys):
+    used.append((ref, list(api_keys)))
+    reply = AIMessage(content="hi", usage_metadata={"input_tokens": 1000, "output_tokens": 1000, "total_tokens": 2000})
+    return GenericFakeChatModel(messages=iter([reply] * 5))
+
+class Keep:
+    def __init__(self):
+        self.calls = []
+    def write(self, calls, runs, tools):
+        self.calls += calls
+
+sink = Keep()
+env = llm_kit.core.setup(
+    {"CREDENTIALS": lambda provider: "sk-test" if provider == "openai" else None,
+     "RATE_LIMITS": {"anthropic/*": {"rpm": 1}}},
+    overrides={"solo.over": {"default": "openai/gpt-4o-mini"}},
+    sinks=[sink],
+)
+assert default_env() is env
+
+# Catalogue: the bundled snapshot, by every kind of ref; prices for the recorder.
+assert env.lookup("openai/gpt-4o-mini").ref == "openai/gpt-4o-mini"
+assert env.lookup("openai:gpt-4o-mini").ref == "openai/gpt-4o-mini"
+assert env.lookup("gpt-4o-mini").ref == "openai/gpt-4o-mini"  # a bare id: the first-party provider
+assert env.lookup("nobody/nothing") is None
+assert env.prices("openai/gpt-4o-mini")["price_input"]
+
+# Keys from CREDENTIALS; an admin-style override picks the model.
+tp = touchpoint("solo.over", default="openai/gpt-4.1", backend=fake)
+assert tp.model().invoke("x").content == "hi"
+assert used[-1] == ("openai/gpt-4o-mini", ["sk-test"]), used
+
+# Recorded with a cost from the catalogue.
+observability.flush()
+call = sink.calls[-1]
+assert call.model == "openai/gpt-4o-mini" and call.cost and call.cost > 0, call
+
+# Rate limits from RATE_LIMITS (a pattern): the second call this minute has no slot.
+limited = touchpoint("solo.limited", default="anthropic/claude-haiku-4-5", backend=fake)
+import os
+os.environ["ANTHROPIC_API_KEY"] = "sk-ant-test"
+limited.model().invoke("x")
+try:
+    limited.model().invoke("x")
+    raise AssertionError("no rate limit")
+except RateLimited:
+    pass
+
+# The breaker: a provider that keeps failing is skipped for its fallback.
+for _ in range(5):
+    env.breaker.record("openai", False, "rate_limit")
+assert env.circuit_open("openai")
+both = touchpoint("solo.both", default="openai/gpt-4o-mini", fallbacks=["ollama/llama3"], backend=fake)
+both.model().invoke("x")
+assert used[-1][0] == "ollama/llama3", used[-1]
+
+# Budgets: a touchpoint's daily budget, counted from recorded spend.
+env.breaker.reset()
+spender = touchpoint("solo.budget", default="openai/gpt-4o-mini", backend=fake, daily_budget="0.000001")
+spender.model().invoke("x")
+observability.flush()
+try:
+    spender.model()
+    raise AssertionError("over budget, still allowed")
+except BudgetExceeded:
+    pass
+print("ok")
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

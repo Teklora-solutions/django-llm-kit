@@ -75,6 +75,21 @@ def default_period_start(period: str, now: datetime | None = None) -> datetime:
     raise ValueError(f"Unknown budget period {period!r}: use day, week, month or BUDGET_PERIODS.")
 
 
+def configured_period_start(period: str, now: datetime | None = None) -> datetime:
+    """When the current ``period`` started: ``day``, ``week`` (Monday), ``month``, or a period
+    from ``BUDGET_PERIODS`` given as ``{"name": fn(now) -> start}`` (or a dotted path)."""
+    from llm_kit.core import config
+
+    now = now or datetime.now()
+    custom = config.get("BUDGET_PERIODS")
+    if isinstance(custom, dict) and custom.get(period):
+        from llm_kit.core.graphs import import_target
+
+        fn = custom[period]
+        return (import_target(fn) if isinstance(fn, str) else fn)(now)
+    return default_period_start(period, now)
+
+
 @dataclass
 class _Total:
     start: datetime

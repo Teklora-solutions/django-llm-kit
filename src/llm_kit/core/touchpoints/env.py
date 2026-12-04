@@ -57,8 +57,23 @@ def env_api_keys(provider: str, extra_env_names: list[str] | tuple[str, ...] = (
     return keys
 
 
+def source_api_keys(provider: str) -> list[str]:
+    """Keys from ``CREDENTIALS``: ``fn(provider) -> secret | [secrets] | None`` (or a dotted path to
+    one), for projects that keep secrets elsewhere (a vault, a service account, OAuth tokens)."""
+    from llm_kit.core import config
+    from llm_kit.core.graphs import import_target
+
+    source = config.get("CREDENTIALS")
+    if not source:
+        return []
+    found = (import_target(source) if isinstance(source, str) else source)(provider)
+    if not found:
+        return []
+    return [found] if isinstance(found, str) else [k for k in found if k]
+
+
 class NullEnv:
-    """No catalogue, no overrides; keys from the environment only."""
+    """No catalogue, no overrides; keys from ``CREDENTIALS``, then the environment."""
 
     def lookup(self, ref: str) -> ModelInfo | None:
         return None
@@ -67,7 +82,8 @@ class NullEnv:
         return None
 
     def api_keys(self, provider: str) -> list[str]:
-        return env_api_keys(provider)
+        keys = source_api_keys(provider)
+        return keys + [k for k in env_api_keys(provider) if k not in keys]
 
 
 _default_env: ResolutionEnv = NullEnv()

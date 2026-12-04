@@ -32,6 +32,8 @@ All notable changes to this project are listed here. The format follows [Keep a 
   - `observability.setup()` starts recording without the Django app. `build_sinks` moved into `llm_kit.core.observability`.
   - `Media.save()` takes any storage with `save(name, file)`. `FileStorage(root)` saves to a folder, and `set_default_storage()` sets the one used when none is given.
   - `touchpoint(backend=)` takes the factory function itself, as well as a name or dotted path.
+  - `llm_kit.core.setup(settings)` does at start-up what the Django app does: the bundled model catalogue (`env.sync_catalogue()` to refresh), overrides, keys from `CREDENTIALS` and environment variables, `RATE_LIMITS`, the circuit breaker, recording with catalogue prices, and touchpoint budgets. Each keeps its state in memory unless given a shared store (`rate_limit_store=`, `breaker_store=`, `catalogue=`, `spend_counter=`, `spend_seed=`).
+  - Moved into the core for any framework: the Redis rate-limit store (`llm_kit.core.touchpoints.ratelimit_stores.RedisStore`, which takes a `redis.Redis` client), `RATE_LIMITS` pattern matching, `CREDENTIALS`, `BUDGET_PERIODS`, `CATALOGUE_SOURCES` and catalogue ref lookup. The Django names still import.
 
 ### Changed
 

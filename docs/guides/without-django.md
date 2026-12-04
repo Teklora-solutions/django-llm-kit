@@ -11,17 +11,51 @@ pip install "django-llm-kit[litellm]"            # plus the default model backen
 
 Django is in the `[django]` extra (and in `[all]`). A Django project already has Django, so nothing changes there.
 
-## Configure
+## Set up
 
-The settings are the same keys as `LLM_KIT` (see [Settings](../reference/settings.md)), given to `configure` as a dict or a function that returns one:
+One call at start-up does what the Django app does when it starts:
 
 ```python
-from llm_kit.core import config
+import llm_kit.core
 
-config.configure({"RETRY": {"attempts": 2, "max_wait": 10}})
+env = llm_kit.core.setup({
+    "RATE_LIMITS": {"openai/*": {"rpm": 500}},
+    "DAILY_BUDGETS": {"touchpoints": {"app.cheap": 20}},
+})
 ```
 
-API keys come from environment variables: `OPENAI_API_KEY`, or `OPENAI_API_KEYS` for several (comma-separated). To get keys from somewhere else (a vault), install a `ResolutionEnv` with `llm_kit.core.touchpoints.set_default_env`: its `api_keys(provider)` returns them. The `CREDENTIALS` setting is read by the Django app only.
+The dict holds the same keys as `LLM_KIT` (see [Settings](../reference/settings.md)); pass a function instead to have them read on every use. `setup` then wires:
+
+| Piece | Without a framework |
+|---|---|
+| Model catalogue | the bundled snapshot, loaded at the first lookup. `env.sync_catalogue()` refreshes it from models.dev, OpenRouter and LiteLLM |
+| Overrides | `setup(overrides={"app.cheap": {"default": "openai/gpt-4.1"}})`: the changes an admin makes under Django |
+| API keys | `CREDENTIALS` (`fn(provider) -> key or [keys]`), then environment variables: `OPENAI_API_KEY`, or `OPENAI_API_KEYS` for several, comma-separated |
+| Rate limits | `RATE_LIMITS`, counted per process |
+| Circuit breaker | `CIRCUIT_BREAKER`: a provider that keeps failing is skipped for the fallbacks |
+| Recording | sinks from `RECORD_SINKS` (default `["log"]`), costs from catalogue prices |
+| Budgets | `DAILY_BUDGETS["touchpoints"]` and `daily_budget=`, from recorded spend |
+
+### Several processes
+
+Everything above is kept in memory, per process. Give `setup` shared stores to make several processes act as one:
+
+```python
+import redis
+from llm_kit.core.touchpoints.ratelimit_stores import RedisStore
+
+client = redis.Redis.from_url("redis://localhost:6379/0")
+env = llm_kit.core.setup(
+    settings,
+    rate_limit_store=RedisStore(client),   # one rate-limit budget per model
+    breaker_store=my_breaker_store,        # get(key), set(key, value, ttl), delete(key)
+    catalogue=my_catalogue_store,          # a CatalogueStore: load() and save(...)
+    spend_counter=my_counter,              # observability.spend.Counter: get/add per budget
+    spend_seed=my_recorded_spend,          # fn(SpendKey, start) -> Decimal: budgets that outlive a process
+)
+```
+
+Each store is a small interface. The Django app's versions, on its cache and database, are in `llm_kit.ratelimits.stores`, `llm_kit.monitoring.breaker`, `llm_kit.catalogue.store` and `llm_kit.observability`; read them as worked examples.
 
 ## Touchpoints and agents
 
@@ -43,17 +77,17 @@ Agents take tool objects. Tool names (the catalogue of tools built from your mod
 
 ## Recording
 
-Nothing is recorded until you start the recorder:
+`setup` starts the recorder. To start it on its own, or with other sinks:
 
 ```python
 from llm_kit.core import observability
 
 observability.setup()                      # RECORD_SINKS, else ["log"]
 observability.setup(["log", "otel"])       # or say which
-observability.setup([MySink()], price_lookup=my_prices)
+observability.setup([MySink()], price_lookup=env.prices)
 ```
 
-A sink is any object with `write(calls, runs, tools)`. Without `price_lookup` (`fn(model_ref) -> Prices | None`), calls are recorded without a cost. The `"database"` sink needs the Django app. Call `observability.flush()` before a script exits.
+A sink is any object with `write(calls, runs, tools)`. `price_lookup` is `fn(model_ref) -> {"price_input": ..., ...} | None`; without it, calls are recorded without a cost. The `"database"` sink needs the Django app. Call `observability.flush()` before a script exits.
 
 ## Media
 
@@ -76,7 +110,7 @@ These use the database, the cache or Django's request handling. Another framewor
 - Streaming and REST endpoints (SSE views, DRF, Channels)
 - Background runs: `tp.start()` / `start_video()`, subagents that run in the background, wakes
 - Tools built from your models, and agent overrides made in the admin
-- Rate limits shared between processes, provider keys stored encrypted in the database, overrides your users manage
-- The model catalogue's stored copy, monitoring, alerts and the admin
+- Provider keys stored encrypted in the database, and settings, keys and budgets your users manage
+- Monitoring queries, alerts and the admin
 
 The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits) and the catalogue's storage interface. The Django app is one implementation of each.

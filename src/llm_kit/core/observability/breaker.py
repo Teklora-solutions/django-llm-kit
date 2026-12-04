@@ -53,6 +53,16 @@ class Policy:
 _PROVIDERS = "llm_kit:breaker:providers"
 
 
+def observer(breaker: CircuitBreaker) -> Any:
+    """A recorder observer that feeds every call's outcome to ``breaker``."""
+
+    def observe(call) -> None:
+        if call.provider and call.status in ("ok", "error"):
+            breaker.record(call.provider, call.status == "ok", call.error_class)
+
+    return observe
+
+
 class CircuitBreaker:
     def __init__(self, store: Store | None = None, policy: Policy | None = None, clock=time.time) -> None:
         self.store: Store = store or MemoryStore()

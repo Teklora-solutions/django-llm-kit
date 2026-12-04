@@ -8,20 +8,16 @@ from django.utils import timezone
 
 from llm_kit import conf
 from llm_kit.catalogue.store import DjangoCatalogueStore, _entry_from_row, _row_from_entry
-from llm_kit.core.catalogue import DEFAULT_SOURCES, Source, SyncReport, reapply_overrides
+from llm_kit.core.catalogue import Source, SyncReport, reapply_overrides
 from llm_kit.core.catalogue import sync as core_sync
+from llm_kit.core.catalogue.sources import configured_sources as core_configured_sources
 from llm_kit.core.catalogue.store import Entry
-from llm_kit.core.graphs import import_target
 from llm_kit.models import CatalogueModel, CatalogueOverride, CatalogueSource
 
 
 def configured_sources() -> list[Source]:
     """``LLM_KIT["CATALOGUE_SOURCES"]``: built-in names and/or dotted paths to ``Source`` objects."""
-    wanted = conf.get("CATALOGUE_SOURCES")
-    if wanted is None:
-        return list(DEFAULT_SOURCES)
-    by_name = {s.name: s for s in DEFAULT_SOURCES}
-    return [by_name[w] if w in by_name else import_target(w) for w in wanted]
+    return core_configured_sources()
 
 
 def sync(*, force: bool = False, offline: bool = False, sources: list[Source] | None = None, fetch=None) -> SyncReport:

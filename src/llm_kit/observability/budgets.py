@@ -50,16 +50,9 @@ def period_start(period: str):
     or a period from ``BUDGET_PERIODS`` given as ``{"name": "dotted.path:fn(now) -> start"}``."""
     from django.utils import timezone
 
-    from llm_kit.core.observability.spend import default_period_start
+    from llm_kit.core.observability.spend import configured_period_start
 
-    now = timezone.localtime()
-    custom = conf.get("BUDGET_PERIODS")
-    if isinstance(custom, dict) and custom.get(period):
-        from llm_kit.core.graphs import import_target
-
-        fn = custom[period]
-        return (import_target(fn) if isinstance(fn, str) else fn)(now)
-    return default_period_start(period, now)
+    return configured_period_start(period, timezone.localtime())
 
 
 def spent_today(**where: Any) -> Decimal:
