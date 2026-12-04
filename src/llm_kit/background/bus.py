@@ -7,95 +7,15 @@
 * ``"channels"``: the Channels layer (``CHANNEL_LAYERS``, e.g. Redis), so a run in a Celery
   worker reaches a watcher in any web process.
 * ``"auto"`` (default): ``"channels"`` when ``CHANNEL_LAYERS`` is set, else ``"local"``.
+
+The buses themselves are in ``llm_kit.core.background.bus``.
 """
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
-import threading
-from collections import defaultdict
-from collections.abc import AsyncIterator
-from typing import Any
+from llm_kit.core.background.bus import QUEUE_SIZE, ChannelsBus, LocalBus, RedisBus, _local
 
-QUEUE_SIZE = 1000  # per watcher; past it a slow watcher misses tokens, never other events
-
-
-def _put(queue: asyncio.Queue, event: dict) -> None:
-    if queue.full():
-        if event.get("event") == "token":
-            return
-        with contextlib.suppress(asyncio.QueueEmpty):
-            queue.get_nowait()  # make room: the oldest goes
-    queue.put_nowait(event)
-
-
-class LocalBus:
-    name = "local"
-
-    def __init__(self) -> None:
-        self._watchers: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]]] = defaultdict(set)
-        self._lock = threading.Lock()
-
-    async def publish(self, run_id: str, event: dict) -> None:
-        with self._lock:
-            watchers = list(self._watchers.get(run_id, ()))
-        for loop, queue in watchers:
-            with contextlib.suppress(RuntimeError):  # that watcher's loop has closed
-                loop.call_soon_threadsafe(_put, queue, event)
-
-    @contextlib.asynccontextmanager
-    async def subscribe(self, run_id: str) -> AsyncIterator[asyncio.Queue]:
-        entry = (asyncio.get_running_loop(), asyncio.Queue(QUEUE_SIZE))
-        with self._lock:
-            self._watchers[run_id].add(entry)
-        try:
-            yield entry[1]
-        finally:
-            with self._lock:
-                self._watchers[run_id].discard(entry)
-                if not self._watchers[run_id]:
-                    del self._watchers[run_id]
-
-
-def _group(run_id: str) -> str:
-    return f"llm_kit.run.{run_id.replace('-', '')}"
-
-
-class ChannelsBus:
-    """Events go through a Channels group per run."""
-
-    name = "channels"
-
-    def __init__(self, layer: Any) -> None:
-        self.layer = layer
-
-    async def publish(self, run_id: str, event: dict) -> None:
-        await self.layer.group_send(_group(run_id), {"type": "llm_kit.run.event", "event": event})
-
-    @contextlib.asynccontextmanager
-    async def subscribe(self, run_id: str) -> AsyncIterator[asyncio.Queue]:
-        channel = await self.layer.new_channel()
-        await self.layer.group_add(_group(run_id), channel)
-        queue: asyncio.Queue = asyncio.Queue(QUEUE_SIZE)
-
-        async def pump():
-            while True:
-                message = await self.layer.receive(channel)
-                if isinstance(message, dict) and isinstance(message.get("event"), dict):
-                    _put(queue, message["event"])
-
-        task = asyncio.create_task(pump())
-        try:
-            yield queue
-        finally:
-            task.cancel()
-            with contextlib.suppress(BaseException):
-                await task
-            await self.layer.group_discard(_group(run_id), channel)
-
-
-_local = LocalBus()
+__all__ = ["QUEUE_SIZE", "ChannelsBus", "LocalBus", "RedisBus", "get_bus"]
 
 
 def get_bus() -> LocalBus | ChannelsBus:

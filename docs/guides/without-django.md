@@ -75,6 +75,87 @@ print(result.text)
 
 Agents take tool objects. Tool names (the catalogue of tools built from your models) need the Django app. Checkpoints stay in memory: a thread lasts as long as the process. For your own storage, pass an `AgentEnv` whose `graph()` builds with your checkpointer (`llm_kit.core.agents.build(spec, checkpointer)`).
 
+## Threads
+
+A thread is a conversation's identity and owner; its messages live in the graph's checkpointer under the thread's id.
+
+```python
+from llm_kit.core.threads import Owner, Threads
+
+threads = Threads(graphs=registry.get)        # in memory; Threads(MyThreadStore(), ...) for your database
+me = Owner(user=user_id, tenant=shop_id)      # visitor=... for anonymous use (REQUIRE_AUTH=False)
+
+thread = threads.create("support", me, title="Refund")
+thread = threads.get(thread_id, me)           # NotAllowed unless it's theirs
+mine = threads.for_owner(me)
+keyed = threads.open("support", key=f"whatsapp:{number}", tenant=shop_id)   # your code's, never a client's
+threads.adopt(visitor_id, me)                 # a visitor signed in
+```
+
+The rules are the Django app's: with `REQUIRE_AUTH` (the default) only signed-in users, and only their own threads; staff may open threads that have no user; a thread stamped with another tenant is refused. A `ThreadStore` has `create`, `get`, `by_key`, `owned_by`, `update`, `delete` and `adopt`; `llm_kit.runtime.threads.DjangoThreadStore` is a worked example.
+
+## Background runs
+
+Runs that keep going without the request that started them, that their owner can watch or cancel:
+
+```python
+from llm_kit.core.background import Background
+
+runs = Background(graphs=registry, threads=threads.store, on_finished=[notify])
+
+run = runs.start(thread, {"message": "Audit last month's invoices"}, me)   # RunBusy if one is running
+run = runs.start(thread, {"message": "And March"}, me, queue=True)         # or wait its turn
+async for event in runs.watch(run):            # a snapshot, then live events, then a final status
+    ...
+async for event in runs.watch(run, after=41):  # every event after seq 41 (a reconnect)
+    ...
+runs.cancel(run)
+run = runs.get_run(run_id, me)                 # NotAllowed unless they may use its thread
+```
+
+Runs execute where `RUN_EXECUTOR` says: `"thread"` (here) by default, or `"pkg.module:submit"`, called with the run id, for your task queue; the worker calls `runs.execute(run_id)` with the same stores. Run hooks (`RUN_HOOKS`, `GRAPHS[...]["prepare"]`) run in the process that runs the run. Without `graphs=`, a run's graph is the registered agent of that name.
+
+For several processes, all three parts must be shared:
+
+```python
+import redis
+from llm_kit.core.background import bus, log
+
+runs = Background(MyRunStore(), graphs=registry, threads=MyThreadStore())
+bus.set_bus(bus.RedisBus("redis://localhost:6379/0"))                       # events to every watcher
+log.set_log_store(log.RedisLogStore(redis.Redis.from_url("redis://...")))   # events kept for replay
+```
+
+A `RunStore` has `create`, `get`, `for_thread` and `update(run_id, status_in=..., **changes)`, which changes a run only if its status is one of `status_in`. It must refuse a second `queued` or `running` run on a thread (`Conflict`), atomically: a unique index does it. The `BackgroundRun` model (a partial unique constraint) and `llm_kit.background.service.DjangoRunStore` show how.
+
+## Streaming to a client
+
+`RunServer` is the server side of the SSE endpoints: the checks, the thread, the run hooks, background runs and the queue. Your framework maps its `Reply` to a response:
+
+```python
+from llm_kit.core.streaming import RunServer
+
+server = RunServer(threads, runs)
+
+@app.post("/llm/stream/")                       # FastAPI here; any async framework
+async def stream(request: Request):
+    reply = await server.stream(await request.body(), owner_of(request))
+    return respond(reply)
+
+@app.get("/llm/runs/{run_id}/watch/")
+async def watch(run_id: str, request: Request):
+    after = request.query_params.get("after") or request.headers.get("last-event-id")
+    return respond(await server.watch(run_id, owner_of(request), after))
+
+def respond(reply):
+    if reply.events is None:
+        return JSONResponse(reply.body, status_code=reply.status)
+    return StreamingResponse(reply.sse(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+```
+
+`server.stream(body, owner, thread_id=None)` takes the same body as the Django endpoints (`message`, `input`, `resume`, `model`, `config`, and `background`/`queue`), and `server.cancel(run_id, owner)` stops a background run. The events are those in the [streaming guide](streaming.md).
+
 ## Recording
 
 `setup` starts the recorder. To start it on its own, or with other sinks:
@@ -106,11 +187,10 @@ A storage is anything with `save(name, file) -> name`, so a Django storage or yo
 
 These use the database, the cache or Django's request handling. Another framework would need its own versions:
 
-- Threads saved per user, visitor or tenant, and `DjangoSaver`
-- Streaming and REST endpoints (SSE views, DRF, Channels)
-- Background runs: `tp.start()` / `start_video()`, subagents that run in the background, wakes
+- `DjangoSaver` (checkpoints in your database), and the ready-made endpoints (SSE views, DRF, Channels)
+- Media jobs in the background (`tp.start()` / `start_video()`), subagents that run in the background, wakes
 - Tools built from your models, and agent overrides made in the admin
 - Provider keys stored encrypted in the database, and settings, keys and budgets your users manage
 - Monitoring queries, alerts and the admin
 
-The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits) and the catalogue's storage interface. The Django app is one implementation of each.
+The interfaces they plug into are in the core: `AgentEnv` (tools, checkpoints, background work), `ResolutionEnv` (keys, catalogue, overrides, rate limits), and the catalogue, thread and run stores. The Django app is one implementation of each.

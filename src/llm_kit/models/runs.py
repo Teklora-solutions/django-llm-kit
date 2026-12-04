@@ -79,6 +79,10 @@ class BackgroundRun(models.Model):
         return f"{what} {self.status} @ {self.created_at:%Y-%m-%d %H:%M:%S}"
 
     @property
+    def visitor_id(self) -> str:
+        return self.session_key
+
+    @property
     def run_id(self) -> str:
         return str(self.id)
 

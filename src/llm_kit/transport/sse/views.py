@@ -13,8 +13,6 @@ Body: see ``llm_kit.runtime.runs``. With session auth, send the ``X-CSRFToken`` 
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -26,61 +24,14 @@ from django.views.decorators.http import require_GET, require_POST
 
 from llm_kit import conf
 from llm_kit.core.errors import BudgetExceeded
+from llm_kit.core.streaming import sse, with_keepalive
 from llm_kit.models import Thread
 from llm_kit.runtime import access, runs
 from llm_kit.runtime.graphs import UnknownGraph, default_graph_name, get_graph
 
 logger = logging.getLogger("llm_kit")
 
-
-def sse(event: str, data, seq: int | None = None) -> str:
-    head = f"id: {seq}\n" if seq is not None else ""  # a reconnecting EventSource sends it back
-    return f"{head}event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
-
-
-_DONE = object()
-
-
-async def with_keepalive(events: AsyncIterator[dict], interval: float) -> AsyncIterator[str]:
-    """Format events as SSE, emitting a comment line when the run is quiet.
-
-    The events are read by one task from start to end, so the run keeps one context: a
-    ContextVar a run hook sets stays set for the whole run, and is reset where it was set."""
-    queue: asyncio.Queue = asyncio.Queue(maxsize=64)  # a slow client slows the run, not memory
-
-    async def pump():
-        it = events.__aiter__()
-        try:
-            async for item in it:
-                await queue.put(item)
-            await queue.put(_DONE)
-        except asyncio.CancelledError:
-            raise
-        except BaseException as e:  # handed to the reader, which raises it
-            await queue.put(e)
-        finally:
-            if hasattr(it, "aclose"):
-                with contextlib.suppress(BaseException):
-                    await it.aclose()  # closed in this task, the one that started it
-
-    task = asyncio.create_task(pump())
-    try:
-        while True:
-            try:
-                item = await asyncio.wait_for(queue.get(), timeout=interval or None)
-            except TimeoutError:
-                yield ": keepalive\n\n"
-                continue
-            if item is _DONE:
-                return
-            if isinstance(item, BaseException):
-                raise item
-            yield sse(item["event"], item["data"], item.get("seq"))
-    finally:
-        if not task.done():
-            task.cancel()  # the client left: stop the run's stream (a background run carries on)
-        with contextlib.suppress(BaseException):
-            await task
+__all__ = ["sse", "stream", "watch", "with_keepalive"]
 
 
 def _error(status: int, message: str) -> JsonResponse:

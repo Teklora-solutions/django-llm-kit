@@ -266,3 +266,104 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+def test_threads_background_runs_and_streaming_without_django():
+    result = run_isolated(
+        BLOCK_DJANGO
+        + """
+import asyncio, json
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import START, END, MessagesState, StateGraph
+from langchain_core.messages import AIMessage
+from llm_kit.core import config
+from llm_kit.core.background import Background, RunBusy, executors
+from llm_kit.core.graphs import GraphRegistry
+from llm_kit.core.streaming import RunServer
+from llm_kit.core.threads import NotAllowed, Owner, Threads
+
+def reply(state):
+    return {"messages": [AIMessage(content="echo: " + state["messages"][-1].content)]}
+
+b = StateGraph(MessagesState)
+b.add_node("reply", reply)
+b.add_edge(START, "reply")
+b.add_edge("reply", END)
+saver = InMemorySaver()
+config.configure({"STREAM_MODES": ["updates"]})
+reg = GraphRegistry(targets=lambda: {"chat": b}, checkpointer=lambda: saver)
+
+finished = []
+threads = Threads(graphs=reg.get)
+bg = Background(graphs=reg, threads=threads.store, on_finished=[lambda **kw: finished.append(kw["status"])])
+me, other = Owner(user="u1", tenant="t1"), Owner(user="u2", tenant="t1")
+
+# Threads: owners, keys, the rules.
+thread = threads.create("chat", me, title="hi")
+assert [t.id for t in threads.for_owner(me)] == [thread.id] and threads.for_owner(other) == []
+try:
+    threads.get(thread.id, other)
+    raise AssertionError("another user's thread")
+except NotAllowed:
+    pass
+keyed = threads.open("chat", key="whatsapp:1", tenant="t1")
+assert threads.open("chat", key="whatsapp:1", tenant="t1").id == keyed.id
+assert threads.open("chat", key="whatsapp:1", tenant="t2").id != keyed.id
+try:
+    threads.get(keyed.id, me)
+    raise AssertionError("a keyed thread is for code only")
+except NotAllowed:
+    pass
+
+# A background run in a thread, watched from its first event.
+run = bg.start(thread, {"message": "hi"}, me)
+assert executors.join(run.run_id, 10)
+run = bg.get_run(run.run_id, me)
+assert run.status == "done", (run.status, run.error)
+try:
+    bg.get_run(run.run_id, other)
+    raise AssertionError("another user's run")
+except NotAllowed:
+    pass
+
+async def collect(it):
+    return [e async for e in it]
+
+events = asyncio.run(collect(bg.watch(run, after=0)))
+assert [e["seq"] for e in events] == list(range(1, len(events) + 1))
+assert events[-1]["event"] == "status" and events[-1]["data"]["status"] == "done"
+assert finished == ["done"]
+
+# One run at a time: refused, or queued behind the busy one; a waiting run can be cancelled.
+held = Background(graphs=reg, threads=threads.store, executor=lambda run_id: None)
+first = held.start(thread, {"message": "a"}, me)
+try:
+    held.start(thread, {"message": "b"}, me)
+    raise AssertionError("busy thread")
+except RunBusy as e:
+    assert e.run.run_id == first.run_id
+second = held.start(thread, {"message": "b"}, me, queue=True)
+assert second.status == "waiting" and [r.run_id for r in held.waiting_runs(thread)] == [second.run_id]
+assert held.cancel(second) and held.get_run(second.run_id).status == "cancelled"
+assert held.cancel(first) and held.active_run(thread) is None
+
+# The SSE endpoints' logic: a framework only maps Reply to its response.
+server = RunServer(threads, bg)
+
+async def endpoints():
+    assert (await server.stream({"message": "x"}, Owner())).status == 401
+    reply = await server.stream(json.dumps({"message": "yo", "graph": "chat"}), me)
+    text = "".join([chunk async for chunk in reply.sse()])
+    assert text.startswith("event: thread") and "echo: yo" in text and "event: end" in text
+    reply = await server.stream({"message": "again", "background": True}, me, thread_id=thread.id)
+    got = [e async for e in reply.events]
+    assert got[0]["event"] == "run" and got[-1]["data"]["status"] == "done"
+    assert (await server.watch(got[0]["data"]["id"], other)).status == 404
+    assert (await server.stream({"message": "x"}, other, thread_id=thread.id)).status == 403
+
+asyncio.run(endpoints())
+print("ok")
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"

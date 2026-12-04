@@ -42,6 +42,19 @@ class LLMKitConfig(AppConfig):
         from llm_kit.media import jobs as media_jobs
 
         set_background_media(media_jobs.start)
+
+        # Background runs: the BackgroundRun model, the bus from CHANNEL_LAYERS, the log in the cache.
+        # Looked up on each use, so tests (and settings overrides) can swap them.
+        from llm_kit.background import bus as run_bus
+        from llm_kit.background import log as run_log
+        from llm_kit.background import service as run_service
+        from llm_kit.core.background import bus as core_bus
+        from llm_kit.core.background import log as core_log
+        from llm_kit.core.background.engine import set_default_background
+
+        set_default_background(run_service.engine)
+        core_bus.set_bus_factory(lambda: run_bus.get_bus())
+        core_log.set_log_factory(lambda: run_log.get_log())
         autodiscover_modules("touchpoints")
         # Recording: sinks from LLM_KIT["RECORD_SINKS"], prices from the catalogue.
         from llm_kit.observability.setup import configure as configure_observability

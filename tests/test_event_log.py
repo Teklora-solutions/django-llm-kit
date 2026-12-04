@@ -79,17 +79,18 @@ async def test_events_no_longer_kept_give_a_resync_snapshot(user):
 
 
 async def test_a_slow_watcher_gets_every_token_from_the_log(user, gate, monkeypatch):
-    from llm_kit.background import bus, service
+    from llm_kit.background import service
+    from llm_kit.core.background import bus
 
     monkeypatch.setattr(bus, "QUEUE_SIZE", 2)  # its queue overflows at once
     fills = []
-    real_fill = service._fill
+    real_fill = service.engine._fill
 
     async def fill(*args):
         fills.append(args[2:])
         return await real_fill(*args)
 
-    monkeypatch.setattr(service, "_fill", fill)
+    monkeypatch.setattr(service.engine, "_fill", fill)
     thread = await Thread.objects.acreate(graph="gated", user=user)
     run = await background.astart(thread, {"message": WORDS}, user=user)
     await sync_to_async(wait_for)(run, "running")
