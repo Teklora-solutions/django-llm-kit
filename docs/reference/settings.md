@@ -32,6 +32,7 @@ Some keys only mean something to the Django app (its endpoints, admin, database 
 | `RATE_LIMITS` | `{}` | your accounts' [per-model limits](../guides/touchpoints.md#your-accounts-rate-limits): `{"provider/model" or pattern: {"rpm", "tpm", "rpd"}}` (`RateLimit` rows win) |
 | `RATE_LIMIT_BACKEND` | `"auto"` | where the counts live: `"auto"` (Redis when the default cache is Redis, else the cache), `"redis"`, `"cache"`, `"off"` |
 | `RUN_EXECUTOR` | `"thread"` | where [background runs](../guides/streaming.md#background-runs) execute: `"thread"`, `"celery"`, `"django_q"` or `"pkg.module:fn"` |
+| `BACKGROUND_Q_CLUSTER` | `None` | Django-Q2 cluster background runs go to (`q_options={"cluster": ...}`), for queue isolation; name it in `Q_CLUSTER["ALT_CLUSTERS"]` and run a `qcluster` worker for it |
 | `RUN_EVENTS` | `"auto"` | how background runs' events reach watchers: `"channels"` (the channel layer), `"local"` (this process), `"auto"` (channels when `CHANNEL_LAYERS` is set) |
 | `RUN_EVENT_LOG` | `"auto"` | where background runs' events are kept so [watchers can start from any point](../guides/streaming.md#background-runs): `"cache"`, `"memory"` (this process), `"auto"` (the cache when it is shared, else memory), `"off"` |
 | `RUN_EVENT_LOG_CACHE` | `"default"` | the Django cache alias for `RUN_EVENT_LOG = "cache"` |

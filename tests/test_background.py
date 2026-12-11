@@ -98,6 +98,41 @@ async def test_watchers_get_a_snapshot_then_live_events(user, gate):
     assert [e["event"] for e in a] == [e["event"] for e in b]
 
 
+def test_watch_sync_gives_the_events_to_synchronous_code(user, gate):
+    """A sync worker can watch a run without bridging an event loop itself (#66)."""
+    import threading
+
+    thread = Thread.objects.create(graph="gated", user=user)
+    run = background.start(thread, {"message": "hey"}, user=user)
+    wait_for(run, "running")
+    threading.Timer(0.3, gate.set).start()
+    events = list(agents.watch_sync(run))
+    assert events[0]["event"] == "snapshot"
+    assert events[-1]["event"] == "status" and events[-1]["data"]["status"] == "done"
+    assert "echo: hey" in str(events)
+
+
+def test_the_django_q_executor_routes_to_the_configured_cluster(settings, monkeypatch):
+    """BACKGROUND_Q_CLUSTER sends background runs to their own Django-Q2 cluster (#64)."""
+    import sys
+    import types
+
+    calls = []
+    package = types.ModuleType("django_q")
+    package.__path__ = []
+    tasks = types.ModuleType("django_q.tasks")
+    tasks.async_task = lambda *args, **kwargs: calls.append((args, kwargs))
+    monkeypatch.setitem(sys.modules, "django_q", package)
+    monkeypatch.setitem(sys.modules, "django_q.tasks", tasks)
+
+    executors.django_q_executor("run-1")
+    assert calls == [(("llm_kit.background.tasks.run_in_background", "run-1"), {})]
+
+    settings.LLM_KIT = {**settings.LLM_KIT, "BACKGROUND_Q_CLUSTER": "llm"}
+    executors.django_q_executor("run-2")
+    assert calls[-1] == (("llm_kit.background.tasks.run_in_background", "run-2"), {"q_options": {"cluster": "llm"}})
+
+
 async def test_watching_a_finished_run_gives_its_snapshot(user):
     thread = await Thread.objects.acreate(graph="chat", user=user)
     run = await background.astart(thread, {"message": "hi"}, user=user)

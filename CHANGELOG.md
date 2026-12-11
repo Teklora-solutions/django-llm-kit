@@ -43,6 +43,10 @@ All notable changes to this project are listed here. The format follows [Keep a 
   - Media jobs in the background: `tp.start()` / `start_video()` run on the default `Background` (`Background.start_media`). They have progress events, cancelling at the provider, saving to the default storage and lost-run detection, as under Django. `llm_kit.core.media.jobs` holds the job logic. `llm_kit.core.media.webhooks.receive(provider, request)` handles a provider's webhook for any framework. The webhook checks moved to `llm_kit.core.webhooks` and `llm_kit.core.media.webhooks`, and the old names still import. A `RunStore` may add `media_runs(job_id)` so webhooks reach their job.
   - Subagents in the background: `llm_kit.core.background.subagents.Subagents` (`Background.subagents`) starts them, passes on their limits, answers `check_task`/`cancel_task` and reports their answer to the parent's thread, on any `Background` with a thread store. Under Django, `DjangoSubagents` runs on the same engine.
 
+- Synchronous streaming for sync workers: `agents.stream_sync(...)` (Django app), `agents.watch_sync(run)` and `background.watch_sync(run)` give the same events as `stream`/`watch`, produced on a loop thread, so a Django-Q/RQ/Celery task or sync view needs no event-loop bridging of its own ([#66](https://github.com/Teklora-solutions/django-llm-kit/issues/66)).
+- `AgentResult.cached_tokens`: the run's cache-read input tokens, summed over its attempts like the recorded calls' `cache_read_tokens` ([#68](https://github.com/Teklora-solutions/django-llm-kit/issues/68)).
+- `LLM_KIT["BACKGROUND_Q_CLUSTER"]`: with `RUN_EXECUTOR="django_q"`, background runs go to this Django-Q2 cluster (`q_options={"cluster": ...}`), so they can have their own queue and `qcluster` worker ([#64](https://github.com/Teklora-solutions/django-llm-kit/issues/64)).
+
 ### Changed
 
 - `llm_kit.agents`, `llm_kit.tools`, `llm_kit.wakes`, `llm_kit.scoped` and `llm_kit.background` now import and work in any Python app, on `llm_kit.core`'s engines (set up with `llm_kit.core.setup()`), so the same code runs in Django and elsewhere. In a Django project they are unchanged. Outside Django, `agents.run`/`start` take a user id (or `caller=`), and the names only the Django app has (`wakes.on_save`, `tools.expose`, `background.run_finished`, `import llm_kit.catalogue`...) raise an `ImportError` that says so. The docs now lead with any Python app and label the Django app's parts.
@@ -53,9 +57,15 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- Structured answers tell the model the schema's field names and types when its backend has no native structured output, so the JSON the fallback parses has the right shape ([#61](https://github.com/Teklora-solutions/django-llm-kit/issues/61)).
+- A code agent's `ctx.run()`/`ctx.arun()` no longer uses up a hand-off from `AGENT_MAX_DELEGATIONS`: it is chosen in Python, not by the model. The `delegate` tool and background starts still do, and depth, pause, time and budget limits still apply ([#60](https://github.com/Teklora-solutions/django-llm-kit/issues/60)).
+- A code agent that returns a Pydantic model now gives a validated instance in `AgentResult.output`, like a model agent's `output=`. The checkpoint keeps JSON plus the class's import path ([#59](https://github.com/Teklora-solutions/django-llm-kit/issues/59)).
 - A budget of 500 is listed as `"500"`, not `"5E+2"`.
 - `MODEL_BACKEND` may be the factory function itself, not only a dotted path.
 - In Django, `llm_kit.tools.caller_for` (and `for_user`, `entries_for`) take an `Owner`, and `llm_kit.tools.set_permission_check` is exported there too.
+- `AgentResult.text` no longer carries the harness's `(Stopped: ...)` placeholder when a run stops early: it is what the model said before stopping (empty if it said nothing), and `stopped` says why. The note stays in the thread for the model's next turn; a paused agent's text is still its pause reason ([#67](https://github.com/Teklora-solutions/django-llm-kit/issues/67)).
+- `django_app()` recognises the app under a custom AppConfig path in `INSTALLED_APPS` (via the app registry), so `llm_kit.catalogue` and friends work with a config subclass ([#65](https://github.com/Teklora-solutions/django-llm-kit/issues/65)).
+- Django 6.0 is verified: CI runs the suite on Django 6.0 (SQLite and the Postgres checkpointer), the supported range is stated in the README, and a deprecated bare `select_related()` no longer trips Django 6's warning ([#63](https://github.com/Teklora-solutions/django-llm-kit/issues/63)).
 - A hand-written tool (`tools.register`) no longer drops the run's callback handlers. Before, models the tool called were invisible to the project's own handlers (`run.add_callback(...)`, tracers). Only llm-kit's recorder is left out, so the tool call is still recorded once ([#55](https://github.com/Teklora-solutions/django-llm-kit/issues/55)).
 
 ## [0.3.0] - 2026-11-17

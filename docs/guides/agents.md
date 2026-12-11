@@ -41,7 +41,9 @@ def weekly_report(task, ctx):                         # Python instead of a mode
     return facts.output
 ```
 
-The `description` is what a parent agent sees when it decides whom to hand work to, so write it for the model.
+A code agent can return text, a dict or a Pydantic model. When it returns a model, `result.output` is a validated instance, just as with a model agent's `output=`. The checkpoint keeps the answer as JSON plus the model's import path, so define the class at module level; a class defined inside a function comes back as a dict.
+
+The `description` is what a parent agent sees when it decides whom to hand work to, so write it for the model. When a model can't produce native structured output, the fallback prompt includes the schema's field names and types, so its reply can still be parsed into `output=`.
 
 ## Running agents
 
@@ -51,7 +53,7 @@ The `description` is what a parent agent sees when it decides whom to hand work 
 from llm_kit import agents
 
 result = agents.run("crm.researcher", "Which invoices are overdue?", user=user, tenant=org)
-result.text, result.output, result.steps, result.stopped   # plus token counts
+result.text, result.output, result.steps, result.stopped   # plus input/output/cached token counts
 
 result = await agents.arun(...)                 # async
 
@@ -69,14 +71,16 @@ async for event in agents.watch(run):           # a snapshot, then live events (
 - For threads your code owns (a WhatsApp number, a ticket), see [keyed threads](access.md#threads-your-code-keys).
 - `retry=` sets how long this run's model calls wait out a short rate limit (see [rate limits and fallbacks](touchpoints.md#rate-limits-and-fallbacks)).
 
-**Streaming:** with Django, `agents.stream(...)` is an async iterator of `token` / `message` / `update` / `end` / `error` events. Elsewhere, stream to a client with `RunServer` (see [Streaming to a client](without-django.md#streaming-to-a-client)), or start the run with `agents.start` and `agents.watch` it.
+**Streaming:** with Django, `agents.stream(...)` is an async iterator of `token` / `message` / `update` / `end` / `error` events. Elsewhere, stream to a client with `RunServer` (see [Streaming to a client](without-django.md#streaming-to-a-client)), or start the run with `agents.start` and `agents.watch` it. Synchronous code (a sync view, a Django-Q/RQ/Celery task) has `agents.stream_sync(...)` and `agents.watch_sync(run)` (also `background.watch_sync`): the same events, produced on a loop thread to the side, so no event-loop bridging is needed. Closing a `stream_sync` iterator closes its stream; a background run a watcher walks away from keeps going.
+
+When a run stops early (`result.ok` is false), `result.text` is only what the model said before stopping -- empty if it said nothing -- never the harness's `(Stopped: ...)` note (that note stays in the thread for the model's next turn); `result.stopped` says why. A paused agent is the exception: its text is the pause reason. `result.cached_tokens` counts the run's cache-read input tokens, as the recorded calls' `cache_read_tokens` do.
 
 **Over HTTP:** every agent is a graph by its name. With Django, `POST /llm/stream/` with `{"graph": "crm.assistant", "message": "…"}`, threads, the WebSocket and the model picker work without listing the agent in `GRAPHS`. Elsewhere, `RunServer` runs agents by name too.
 
 **Inside another agent's run, with Django** (from a tool, a code agent, or an orchestrator they call), `agents.run` **joins that request** instead of starting a new one:
 
 - it acts for the same caller, unless you pass `user=` or `tenant=`;
-- it shares the request's limits (depth and timeout; it doesn't use up a hand-off, because your code chose it, not the model);
+- it shares the request's limits (depth, timeout and budget; it doesn't use up a hand-off, because your code chose it, not the model — the same goes for a code agent's `ctx.run()`/`ctx.arun()`);
 - it runs on its own thread under the parent's, `<thread>/<agent>/<id>`;
 - it is recorded as a subagent run in the request's tree, so the request's cost includes it;
 - its messages stream to the client like a subagent's.
@@ -143,6 +147,7 @@ Deferral keeps the prompt small. It doesn't change which tools the agent may use
 - An agent with `subagents` gets one `delegate(agent, task)` tool.
 - The subagent runs as the same user, on its own checkpointed thread `<thread>/<agent>/<call id>`. It sees only the task, or the parent's conversation with `fork=True`.
 - Its answer (or its `output` as JSON) is the tool result.
+- A code agent's `ctx.run()`/`ctx.arun()` also starts a subagent, but doesn't use up a hand-off: your Python chose it, not the model. Depth, paused agents, the deadline and the budget still apply. The `delegate` tool and starting a background subagent do use a hand-off.
 - Its messages stream to the client as `token`/`message` events with `agent` and `depth` set, so a UI can show them nested.
 
 ### In the background

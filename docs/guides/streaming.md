@@ -71,6 +71,8 @@ Bad payloads and callers over a daily budget are refused when you start it (`Bad
 2. the run's events from then on, the same as a normal run's (`token`, `message`, `update`, `interrupt`, `end`, `error`);
 3. a final `status` event once it has finished; the stream then closes.
 
+Synchronous code (a sync view, a Django-Q/RQ/Celery task) can watch with `background.watch_sync(run)` -- and stream a foreground run with `agents.stream_sync(...)` (Django app): the same events, produced on a loop thread to the side. Closing the iterator stops watching; a background run itself keeps going.
+
 **From any point.** Every event of a background run has `seq`: 1, 2, 3, … with no gaps (the SSE `id:`, and `"seq"` in WebSocket messages). The run's events are kept for a while, so you can watch from where you were instead of from a snapshot:
 
 - `background.watch(run, after=n)` gives the events after `n`, then live ones. `after=0` is every event from the first. Over HTTP it is `?after=n` (`GET llm/runs/<id>/watch/`, or `RunServer.watch(run_id, owner, after)`), and over WebSocket `{"type": "watch", "run": "<id>", "after": n}`.
@@ -137,10 +139,12 @@ It is called **once** for every background run that reaches a final status: `don
 |---|---|---|
 | `"thread"` (default) | a thread in this process | nothing to set up; a restart loses the run |
 | `"celery"` | your Celery workers | Django app; task `llm_kit.run_in_background` |
-| `"django_q"` | Django-Q2 | Django app; `llm_kit.background.tasks.run_in_background` |
+| `"django_q"` | Django-Q2 | Django app; `llm_kit.background.tasks.run_in_background`; on `LLM_KIT["BACKGROUND_Q_CLUSTER"]` when set |
 | `"pkg.module:fn"` | your choice | called with the run id once the run is saved; have it call `llm_kit.background.execute(run_id)`. Outside Django the worker needs the same stores (see [Background runs](without-django.md#background-runs)) |
 
 A run whose process died is marked `lost` once it has sent no heartbeat for `RUN_LOST_AFTER` seconds (60), and then no longer holds the thread. Cancelling works from any process: the run notices within a second.
+
+To give background runs their own Django-Q2 queue (so bulk work can't starve interactive runs, and queue wait is measurable per lane), set `LLM_KIT["BACKGROUND_Q_CLUSTER"] = "llm"`, name that cluster in `Q_CLUSTER["ALT_CLUSTERS"]`, and run a second worker for it: `Q_CLUSTER_NAME=llm python manage.py qcluster`. Runs then go out with `q_options={"cluster": "llm"}`. Note the scheduler only picks up schedules whose cluster is null or matches the worker's, so scheduled work for the `llm` cluster is picked up by that worker alone.
 
 **How events reach watchers** is `RUN_EVENTS`. With `"auto"` (the default), events only reach watchers in the same process unless there is a shared bus. That is fine with the thread executor and one process. With workers, or several web processes behind a load balancer, set one up:
 
