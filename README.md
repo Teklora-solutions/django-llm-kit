@@ -29,7 +29,7 @@ pip install "django-llm-kit[all]"       # a Django project: django + drf + chann
 
 The ready-made HTTP routes, the admin, monitoring, tools built from your models and `DjangoSaver` are the parts that need Django.
 
-Requires Python 3.11+, LangGraph 1.1.5+ and LangChain 1.0+ (langchain-core 1.2.5+); the Django app needs Django 5.0+.
+Requires Python 3.11+, LangGraph 1.1.5+ and LangChain 1.0+ (langchain-core 1.2.5+); the Django app needs Django 5.0+ (5.0, 5.2 and 6.0 are tested in CI).
 
 ## Quick start
 

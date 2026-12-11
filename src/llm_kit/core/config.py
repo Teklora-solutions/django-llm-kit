@@ -125,6 +125,10 @@ DEFAULTS: dict[str, Any] = {
     "RATE_LIMITS": {},
     "RATE_LIMIT_BACKEND": "auto",
     "RUN_EXECUTOR": "thread",
+    # Django-Q2 cluster background runs go to (q_options={"cluster": ...}; None = the default
+    # cluster). Name it in Q_CLUSTER["ALT_CLUSTERS"] and run a qcluster worker for it
+    # (Q_CLUSTER_NAME=<name>) to keep background runs off your other queues.
+    "BACKGROUND_Q_CLUSTER": None,
     # A background run started on a busy thread waits its turn instead of being refused (409);
     # per call: "queue": true/false, start(..., queue=).
     "RUN_QUEUE": False,

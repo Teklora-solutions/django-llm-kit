@@ -36,6 +36,10 @@ jobs:
           - { python: "3.11", django: "5.0", db: sqlite, resolution: lowest-direct }
           - { python: "3.12", django: "5.2", db: postgres }
           - { python: "3.12", django: "5.2", db: postgres-checkpointer }
+          # Django 6.x (Python 3.12+): the adapters ready() wires up must work there too (#63).
+          - { python: "3.12", django: "6.0", db: sqlite }
+          - { python: "3.13", django: "6.0", db: sqlite }
+          - { python: "3.12", django: "6.0", db: postgres-checkpointer }
     services:
       postgres:
         image: postgres:16

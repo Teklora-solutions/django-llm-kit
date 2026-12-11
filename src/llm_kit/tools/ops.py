@@ -69,7 +69,10 @@ def describe(spec, obj, full: bool = False) -> str:
 
 def _rows(spec, caller):
     related = [n for n in spec.fields if spec.field(n).many_to_one or spec.field(n).one_to_one]
-    return scoped(spec, caller).select_related(*related).order_by(*spec.ordering)
+    qs = scoped(spec, caller)
+    if related:  # a bare select_related() is deprecated in Django 6 (and fetches nothing extra here)
+        qs = qs.select_related(*related)
+    return qs.order_by(*spec.ordering)
 
 
 def _get(qs, id):

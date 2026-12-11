@@ -16,7 +16,7 @@ __all__ = ["django_app", "needs_django"]
 
 
 def django_app() -> bool:
-    """True when Django settings are configured and name the ``llm_kit`` app.
+    """True when Django settings are configured and name the ``llm_kit`` app (by any AppConfig path).
 
     Django is only looked at when there is a sign of a Django project (``DJANGO_SETTINGS_MODULE``,
     or settings already imported), so a plain Python program never imports it."""
@@ -32,6 +32,13 @@ def django_app() -> bool:
         installed = list(settings.INSTALLED_APPS)
     except Exception:  # settings that can't be read: not a Django project we can use
         return False
+    try:
+        from django.apps import apps
+
+        if apps.ready:  # the registry knows every AppConfig, whatever path INSTALLED_APPS named
+            return apps.is_installed("llm_kit") or any(config.name == "llm_kit" for config in apps.get_app_configs())
+    except Exception:  # no usable registry yet: fall through to the string match
+        pass
     return any(app == "llm_kit" or str(app).startswith("llm_kit.") for app in installed)
 
 
