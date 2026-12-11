@@ -43,12 +43,12 @@ from llm_kit.core.framework import django_app
 _DJANGO = django_app()
 
 if _DJANGO:
-    from llm_kit.agents.run import arun, astart, config_for, run, start, stream, watch
+    from llm_kit.agents.run import arun, astart, config_for, run, start, stream, stream_sync, watch, watch_sync
 else:
-    from llm_kit.core.agents.api import arun, astart, run, start, watch
+    from llm_kit.core.agents.api import arun, astart, run, start, watch, watch_sync
     from llm_kit.core.framework import needs_django
 
-    __getattr__ = needs_django(__name__, {"stream", "config_for"}, "Elsewhere, stream with RunServer.")
+    __getattr__ = needs_django(__name__, {"stream", "stream_sync", "config_for"}, "Elsewhere, stream with RunServer.")
 
 __all__ = [
     "AgentContext",
@@ -67,6 +67,7 @@ __all__ = [
     "start",
     "time_left",
     "watch",
+    "watch_sync",
 ]
 if _DJANGO:
-    __all__ += ["config_for", "stream"]
+    __all__ += ["config_for", "stream", "stream_sync"]

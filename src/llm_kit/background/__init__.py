@@ -37,6 +37,7 @@ if django_app():
         start,
         waiting_runs,
         watch,
+        watch_sync,
     )
     from llm_kit.background.signals import run_finished
 
@@ -59,6 +60,7 @@ if django_app():
         "start",
         "waiting_runs",
         "watch",
+        "watch_sync",
     ]
 
 else:
@@ -85,6 +87,7 @@ else:
         start,
         waiting_runs,
         watch,
+        watch_sync,
     )
     from llm_kit.core.framework import needs_django
 
@@ -109,6 +112,7 @@ else:
         "start",
         "waiting_runs",
         "watch",
+        "watch_sync",
     ]
 
     __getattr__ = needs_django(

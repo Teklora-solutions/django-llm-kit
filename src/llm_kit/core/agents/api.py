@@ -7,14 +7,14 @@ settings, keys and budgets follow them. A run without ``thread`` / ``thread_id``
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from llm_kit.core.agents import runner
 from llm_kit.core.agents.results import AgentResult
 from llm_kit.core.agents.spec import get_agent
 
-__all__ = ["arun", "astart", "run", "start", "watch"]
+__all__ = ["arun", "astart", "run", "start", "watch", "watch_sync"]
 
 
 def _thread_id(thread: Any) -> str:
@@ -204,3 +204,10 @@ def watch(run: Any, after: int | None = None) -> AsyncIterator[dict]:
     from llm_kit.core.background.api import watch as watch_run
 
     return watch_run(run, after=after)
+
+
+def watch_sync(run: Any, after: int | None = None) -> Iterator[dict]:
+    """``watch`` for synchronous code: the same events, produced on a loop thread to the side."""
+    from llm_kit.core.syncstream import sync_stream
+
+    return sync_stream(watch(run, after=after))

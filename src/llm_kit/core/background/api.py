@@ -3,7 +3,7 @@ the Django app's signatures: what ``llm_kit.background`` is without Django."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from llm_kit.core.background.engine import default_background
@@ -21,6 +21,7 @@ __all__ = [
     "start",
     "waiting_runs",
     "watch",
+    "watch_sync",
 ]
 
 
@@ -59,6 +60,13 @@ def refresh(run: Any) -> Any:
 
 def watch(run: Any, after: int | None = None) -> AsyncIterator[dict]:
     return default_background().watch(run, after=after)
+
+
+def watch_sync(run: Any, after: int | None = None) -> Iterator[dict]:
+    """``watch`` for synchronous code: the same events, on a loop thread to the side."""
+    from llm_kit.core.syncstream import sync_stream
+
+    return sync_stream(watch(run, after=after))
 
 
 def execute(run_id: str) -> None:

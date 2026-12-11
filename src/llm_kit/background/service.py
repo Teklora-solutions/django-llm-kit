@@ -12,7 +12,7 @@ media jobs.
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 from asgiref.sync import sync_to_async
@@ -47,6 +47,7 @@ __all__ = [
     "start",
     "waiting_runs",
     "watch",
+    "watch_sync",
 ]
 
 logger = logging.getLogger("llm_kit")
@@ -370,3 +371,10 @@ def watch(run: BackgroundRun, after: int | None = None) -> AsyncIterator[dict]:
     Each event has ``seq`` (no gaps) unless ``RUN_EVENT_LOG`` is ``"off"``. Check access first
     (``get_run``)."""
     return engine.watch(run, after)
+
+
+def watch_sync(run: BackgroundRun, after: int | None = None) -> Iterator[dict]:
+    """``watch`` for synchronous code: the same events, produced on a loop thread to the side."""
+    from llm_kit.core.syncstream import sync_stream
+
+    return sync_stream(watch(run, after))

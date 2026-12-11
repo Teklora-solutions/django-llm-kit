@@ -396,6 +396,39 @@ async def astart(name: str, task: str, **kwargs):
     return await sync_to_async(start)(name, task, **kwargs)
 
 
+def stream_sync(
+    name: str,
+    task: str,
+    *,
+    user=None,
+    tenant: Any = None,
+    thread_id: str | None = None,
+    thread=None,
+    retry: Any = None,
+    budget: Any = None,
+    context: dict | None = None,
+    **config,
+) -> Iterator[dict]:
+    """``stream`` for synchronous code (a sync view or task worker): the same events, produced
+    on a loop thread to the side. Closing the iterator closes the stream (and its run)."""
+    from llm_kit.core.syncstream import sync_stream
+
+    return sync_stream(
+        stream(
+            name,
+            task,
+            user=user,
+            tenant=tenant,
+            thread_id=thread_id,
+            thread=thread,
+            retry=retry,
+            budget=budget,
+            context=context,
+            **config,
+        )
+    )
+
+
 def watch(run, after: int | None = None) -> AsyncIterator[dict]:
     """A background run's events: a ``snapshot`` of where it is, then what it does, until a final
     ``status`` event; with ``after=n``, the events after ``seq`` ``n`` (``0``: from the first).
@@ -403,3 +436,10 @@ def watch(run, after: int | None = None) -> AsyncIterator[dict]:
     from llm_kit import background
 
     return background.watch(run, after=after)
+
+
+def watch_sync(run, after: int | None = None) -> Iterator[dict]:
+    """``watch`` for synchronous code: the same events, produced on a loop thread to the side."""
+    from llm_kit.core.syncstream import sync_stream
+
+    return sync_stream(watch(run, after=after))
