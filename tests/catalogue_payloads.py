@@ -4,7 +4,13 @@ import copy
 import json
 
 from llm_kit.core.catalogue import Response
-from llm_kit.core.catalogue.sources import LITELLM, MODELS_DEV, OPENROUTER, OPENROUTER_EMBEDDINGS
+from llm_kit.core.catalogue.sources import (
+    LITELLM,
+    MODELS_DEV,
+    OPENROUTER,
+    OPENROUTER_DECISIONS,
+    OPENROUTER_EMBEDDINGS,
+)
 
 MODELS_DEV_DATA = {
     "anthropic": {
@@ -64,6 +70,21 @@ MODELS_DEV_DATA = {
             }
         },
     },
+    "typesafe": {
+        "id": "typesafe",
+        "name": "TypeSafe",
+        "env": ["TYPESAFE_API_KEY"],
+        "models": {
+            "jev-1.14.0": {
+                "id": "jev-1.14.0",
+                "name": "Jev 1.14",
+                "type": "decision",
+                "modalities": {"input": ["text"], "output": ["text"]},
+                "limit": {"context": 65536},
+                "cost": {"input": 0.042, "output": 0},
+            }
+        },
+    },
     "openrouter": {
         "id": "openrouter",
         "name": "OpenRouter",
@@ -120,6 +141,19 @@ OPENROUTER_EMB_DATA = {
     ]
 }
 
+OPENROUTER_DECISIONS_DATA = {
+    "data": [
+        {
+            "id": "liquid/d1.2",
+            "name": "Liquid: D1.2",
+            "context_length": 16384,
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["decisions"]},
+            "pricing": {"prompt": "0.00000002", "completion": "0"},
+            "supported_parameters": [],
+        }
+    ]
+}
+
 LITELLM_DATA = {
     "sample_spec": {"input_cost_per_token": 0},
     "claude-sonnet-5-5": {
@@ -157,6 +191,20 @@ LITELLM_DATA = {
         "input_cost_per_token": 2e-06,
         "output_cost_per_token": 1e-05,
     },
+    "typesafe/jev-1.14.0": {
+        "litellm_provider": "typesafe",
+        "mode": "evaluation",
+        "input_cost_per_token": 4.2e-08,
+        "output_cost_per_token": 0,
+        "max_input_tokens": 65536,
+    },
+    "gemini/gemini-decision-1": {
+        "litellm_provider": "gemini",
+        "mode": "decisions",
+        "input_cost_per_token": 1e-07,
+        "output_cost_per_token": 0,
+        "max_input_tokens": 262144,
+    },
     "text-embedding-3-large": {
         "litellm_provider": "openai",
         "mode": "embedding",
@@ -175,6 +223,7 @@ class FakeSources:
             MODELS_DEV.url: copy.deepcopy(MODELS_DEV_DATA),
             OPENROUTER.url: copy.deepcopy(OPENROUTER_DATA),
             OPENROUTER_EMBEDDINGS.url: copy.deepcopy(OPENROUTER_EMB_DATA),
+            OPENROUTER_DECISIONS.url: copy.deepcopy(OPENROUTER_DECISIONS_DATA),
             LITELLM.url: copy.deepcopy(LITELLM_DATA),
         }
         self.version = {url: 1 for url in self.data}

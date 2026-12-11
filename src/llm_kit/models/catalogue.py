@@ -19,7 +19,7 @@ class CatalogueModel(models.Model):
     kind = models.CharField(
         max_length=20,
         blank=True,
-        help_text="What it does: chat, embedding, image, image_edit, video, speech, transcription, ocr, ...",
+        help_text="What it does: chat, embedding, decision, image, image_edit, video, speech, transcription, ocr, ...",
     )
     canonical_id = models.CharField(max_length=255, blank=True)
     # Comma-delimited with leading/trailing commas (",text,image,") so filters

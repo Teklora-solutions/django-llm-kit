@@ -23,7 +23,9 @@ def synced(fetch):
 
 
 def test_sync_stores_models_providers_sources(synced):
-    assert synced.baseline and CatalogueModel.objects.count() == 9
+    assert synced.baseline and CatalogueModel.objects.count() == 12
+    d = CatalogueModel.objects.get(provider="openrouter", model_id="liquid/d1.2")
+    assert d.kind == "decision" and d.price_input == Decimal("0.02") and d.price_output == Decimal("0")
     m = CatalogueModel.objects.get(provider="anthropic", model_id="claude-sonnet-5-5")
     assert m.price_input == Decimal("2") and m.price_output == Decimal("10")
     assert m.context_window == 1000000 and m.tool_call is True and m.kind == "chat"
@@ -35,6 +37,7 @@ def test_sync_stores_models_providers_sources(synced):
         ("models.dev", "fetched"),
         ("openrouter", "fetched"),
         ("openrouter-embeddings", "fetched"),
+        ("openrouter-decisions", "fetched"),
         ("litellm", "fetched"),
     }
     assert CatalogueChange.objects.count() == 0  # baseline

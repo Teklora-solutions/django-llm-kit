@@ -43,6 +43,9 @@ _MEDIA_OUTPUT = {"image": "image", "video": "video", "audio": "speech"}
 
 
 def _md_kind(m: dict, output: list) -> str:
+    # Decision models report output ["text"] on models.dev, so their type is the only signal.
+    if m.get("type") == "decision" or "decisions" in output:
+        return "decision"
     if m.get("type") == "embedding" or "embedding" in output:
         return "embedding"
     if output and "text" not in output:  # makes media only: an image, video or speech model
@@ -133,6 +136,9 @@ def _openrouter(data: dict, kind: str) -> ParseResult:
             from datetime import UTC, datetime
 
             release = datetime.fromtimestamp(created, UTC).date().isoformat()
+        # A decisions model in the chat list (if OpenRouter ever mixes them in) is still a decision model.
+        if "decisions" in (arch.get("output_modalities") or []):
+            kind = "decision"
         out.add(
             ("openrouter", m["id"]),
             {
@@ -169,6 +175,10 @@ def parse_openrouter_embeddings(data: dict) -> ParseResult:
     return _openrouter(data, "embedding")
 
 
+def parse_openrouter_decisions(data: dict) -> ParseResult:
+    return _openrouter(data, "decision")
+
+
 # -------------------------------------------------------------------- LiteLLM
 
 _LITELLM_KIND = {
@@ -185,6 +195,10 @@ _LITELLM_KIND = {
     "ocr": "ocr",
     "rerank": "rerank",
     "moderation": "moderation",
+    # LiteLLM's decisions mode, and its older evaluation mode for the same models
+    # (litellm.is_decisions_model_mode): Jev, Clef, Decider, Mercury Decide, ...
+    "decisions": "decision",
+    "evaluation": "decision",
 }
 
 
@@ -247,10 +261,17 @@ def parse_litellm(data: dict) -> ParseResult:
     return out
 
 
-MODELS_DEV = Source("models.dev", "https://models.dev/api.json", parse_models_dev)
+# ?type=all: the plain api.json omits specialized types (decision models) entirely.
+MODELS_DEV = Source("models.dev", "https://models.dev/api.json?type=all", parse_models_dev)
 OPENROUTER = Source("openrouter", "https://openrouter.ai/api/v1/models", parse_openrouter)
 OPENROUTER_EMBEDDINGS = Source(
     "openrouter-embeddings", "https://openrouter.ai/api/v1/embeddings/models", parse_openrouter_embeddings
+)
+# Decision models are not in /models: only the output_modalities=decisions filter returns them.
+OPENROUTER_DECISIONS = Source(
+    "openrouter-decisions",
+    "https://openrouter.ai/api/v1/models?output_modalities=decisions",
+    parse_openrouter_decisions,
 )
 LITELLM = Source(
     "litellm",
@@ -258,7 +279,13 @@ LITELLM = Source(
     parse_litellm,
 )
 
-DEFAULT_SOURCES: tuple[Source, ...] = (MODELS_DEV, OPENROUTER, OPENROUTER_EMBEDDINGS, LITELLM)
+DEFAULT_SOURCES: tuple[Source, ...] = (
+    MODELS_DEV,
+    OPENROUTER,
+    OPENROUTER_EMBEDDINGS,
+    OPENROUTER_DECISIONS,
+    LITELLM,
+)
 
 
 def configured_sources() -> list[Source]:

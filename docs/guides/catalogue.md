@@ -74,7 +74,7 @@ When the catalogue is older than `CATALOGUE_MAX_AGE_HOURS` (24), `catalogue.is_s
 
 ## How sources are merged
 
-- Each field comes from the best source for it. Prices prefer LiteLLM; capabilities prefer models.dev; a provider's own API (OpenRouter) wins for its own models.
+- Each field comes from the best source for it. Prices prefer LiteLLM; capabilities prefer models.dev; a provider's own API (OpenRouter) wins for its own models. What a model *does* (`kind`) prefers LiteLLM's mode — including `decisions` and its older `evaluation` mode for the same models — then models.dev's type.
 - A source that fails keeps its previous data; nothing is marked removed because of a network error.
 - Only changed rows are written.
 - With Django, the admin shows which source supplied each field, and where sources disagree.
@@ -89,4 +89,6 @@ These are the Django app's, in the admin:
 
 ## Sources
 
-`CATALOGUE_SOURCES` limits the sources, by name or dotted path to your own source class. The default is all built-in sources.
+`CATALOGUE_SOURCES` limits the sources, by name or dotted path to your own source class. The default is all built-in sources: `models.dev` (fetched with `?type=all`, since the plain feed omits specialized types), `openrouter`, `openrouter-embeddings`, `openrouter-decisions` (OpenRouter lists decision models only under `output_modalities=decisions`) and `litellm`.
+
+Decision models (Decisions APIs / System One: typed questions answered with probabilities, no generated text) are catalogued with `kind="decision"`, like `embedding`, `image` or `rerank` — so `catalogue.search(kind="decision")` and a touchpoint's `requires={"kind": "decision"}` find them. Calling one is your code's job for now: `litellm.decisions(model=..., input=state, questions=[...])`.

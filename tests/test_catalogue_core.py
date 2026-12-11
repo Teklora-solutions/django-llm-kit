@@ -13,8 +13,15 @@ from llm_kit.core.catalogue.sources import (
     parse_litellm,
     parse_models_dev,
     parse_openrouter,
+    parse_openrouter_decisions,
 )
-from tests.catalogue_payloads import LITELLM_DATA, MODELS_DEV_DATA, OPENROUTER_DATA, FakeSources
+from tests.catalogue_payloads import (
+    LITELLM_DATA,
+    MODELS_DEV_DATA,
+    OPENROUTER_DATA,
+    OPENROUTER_DECISIONS_DATA,
+    FakeSources,
+)
 
 
 def test_price_units():
@@ -63,9 +70,27 @@ def test_parse_litellm_keys_and_kinds():
         ("bedrock", "us.anthropic.claude-sonnet-5-5-v1:0"),
         ("vertex_ai", "claude-sonnet-5-5"),
         ("openai", "text-embedding-3-large"),
+        ("typesafe", "jev-1.14.0"),
+        ("gemini", "gemini-decision-1"),
     }
     assert r.models[("openai", "text-embedding-3-large")]["kind"] == "embedding"
     assert r.models[("anthropic", "claude-sonnet-5-5")]["input_modalities"] == ["text", "image"]
+
+
+def test_parse_decision_models():
+    md = parse_models_dev(MODELS_DEV_DATA)
+    assert md.models[("typesafe", "jev-1.14.0")]["kind"] == "decision"  # type=decision, output text
+    ll = parse_litellm(LITELLM_DATA)
+    assert ll.models[("typesafe", "jev-1.14.0")]["kind"] == "decision"  # mode=evaluation
+    assert ll.models[("gemini", "gemini-decision-1")]["kind"] == "decision"  # mode=decisions
+    orr = parse_openrouter_decisions(OPENROUTER_DECISIONS_DATA)
+    m = orr.models[("openrouter", "liquid/d1.2")]
+    assert m["kind"] == "decision" and m["price_input"] == "0.02" and m["price_output"] == "0"
+    # ...and a decisions model quoted in the chat list is still mistyped by nobody:
+    chat = parse_openrouter({"data": [{**OPENROUTER_DECISIONS_DATA["data"][0]}]})
+    assert chat.models[("openrouter", "liquid/d1.2")]["kind"] == "decision"
+    assert unmet(m, {"kind": "decision"}) == []
+    assert unmet(m, {"kind": "chat"})  # a decision model is not a chat model
 
 
 def test_merge_precedence_provenance_conflicts():
@@ -111,7 +136,7 @@ def test_requirements():
 def test_sync_baseline_then_conditional_requests():
     store, fetch = MemoryStore(), FakeSources()
     r = sync(store, fetch=fetch)
-    assert r.baseline and r.changes == [] and r.active == 9
+    assert r.baseline and r.changes == [] and r.active == 12
     assert all(s.last_status == "fetched" for s in r.sources.values())
     assert {k for k, e in store.state.entries.items() if len(e.source_values) > 1} >= {
         ("anthropic", "claude-sonnet-5-5"),
@@ -124,7 +149,7 @@ def test_sync_baseline_then_conditional_requests():
     sent = fetch.requests[first_requests:]
     assert all(h.get("If-None-Match") == '"v1"' for _, h in sent)
     assert all(s.last_status == "not_modified" for s in r.sources.values())
-    assert r.changes == [] and r.active == 9
+    assert r.changes == [] and r.active == 12
 
 
 def test_sync_detects_price_change_removal_restore_deprecation():
@@ -226,7 +251,7 @@ def test_only_changed_entries_are_written():
 
     store, fetch = CountingStore(), FakeSources()
     sync(store, fetch=fetch)
-    assert len(store.last_written) == 9
+    assert len(store.last_written) == 12
     first_seen = store.state.entries[("anthropic", "claude-sonnet-5-5")].last_seen
 
     fetch.data[LITELLM.url]["claude-sonnet-5-5"]["input_cost_per_token"] = 3e-06

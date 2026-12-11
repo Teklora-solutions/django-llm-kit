@@ -57,6 +57,7 @@ KINDS = (
     "music",
     "rerank",
     "moderation",
+    "decision",  # Decisions API / System One: typed questions, probabilities back, no generated text
     "other",
 )
 """What a model does (``requires={"kind": ...}``)."""
@@ -74,16 +75,32 @@ def is_media_price(key: str) -> bool:
 
 
 # Highest priority first. "override" is an admin override and always wins.
-PRICE_PRECEDENCE = ("override", "litellm", "models.dev", "openrouter", "openrouter-embeddings")
-DEFAULT_PRECEDENCE = ("override", "models.dev", "litellm", "openrouter", "openrouter-embeddings")
+PRICE_PRECEDENCE = (
+    "override",
+    "litellm",
+    "models.dev",
+    "openrouter",
+    "openrouter-embeddings",
+    "openrouter-decisions",
+)
+DEFAULT_PRECEDENCE = (
+    "override",
+    "models.dev",
+    "litellm",
+    "openrouter",
+    "openrouter-embeddings",
+    "openrouter-decisions",
+)
 # Fields whose sources rank differently. LiteLLM says what a media model does (its "mode");
 # the others list most of them as chat models.
-FIELD_PRECEDENCE = {"kind": ("override", "litellm", "models.dev", "openrouter", "openrouter-embeddings")}
+FIELD_PRECEDENCE = {
+    "kind": ("override", "litellm", "models.dev", "openrouter", "openrouter-embeddings", "openrouter-decisions")
+}
 
 # A provider's own source beats aggregators for that provider's models
 # (e.g. OpenRouter's API is the price OpenRouter actually bills).
 AUTHORITATIVE_SOURCES = {
-    "openrouter": ("openrouter", "openrouter-embeddings"),
+    "openrouter": ("openrouter", "openrouter-embeddings", "openrouter-decisions"),
 }
 
 # Fields where sources disagreeing is worth showing to an admin.
