@@ -114,7 +114,7 @@ def _first_messages(spec: AgentSpec, task: str, parent_messages) -> list:
     return [*history, HumanMessage(content=task)]
 
 
-def _check(parent: AgentSpec, name: str, config, env) -> AgentSpec:
+def _check(parent: AgentSpec, name: str, config, env, *, count_delegation: bool = True) -> AgentSpec:
     if name not in parent.subagents:
         raise Refused(f"{name!r} is not one of the agents you can hand work to.")
     stack = stack_of(config) or (parent.name,)
@@ -131,15 +131,17 @@ def _check(parent: AgentSpec, name: str, config, env) -> AgentSpec:
     if tree is not None:
         if tree.timed_out:
             raise Refused("Out of time for this request; answer with what you have.")
-        if not tree.take_delegation():
+        # Python chose a code agent's ctx.run(), not the model: it shares the request's other
+        # limits, but doesn't use up one of the model's hand-offs.
+        if count_delegation and not tree.take_delegation():
             raise Refused(f"This request already handed off {tree.max_delegations} tasks; finish it yourself.")
     return sub
 
 
-def _setup(parent, name, task, config, env, call_id, parent_messages):
+def _setup(parent, name, task, config, env, call_id, parent_messages, *, count_delegation: bool = True):
     if not (task or "").strip():
         raise Refused("Give the task to hand over.")
-    sub = _check(parent, name, config, env)
+    sub = _check(parent, name, config, env, count_delegation=count_delegation)
     parent_thread = ((config or {}).get("configurable") or {}).get("thread_id") or "run"
     thread_id = f"{parent_thread}/{name}/{call_id or uuid.uuid4().hex}"
     if tree_of(config) is None:  # a run started without llm-kit's config: limits start here
@@ -215,16 +217,22 @@ def check_depth(config) -> None:
         raise Refused("Subagents can't be nested any deeper; do the task yourself.")
 
 
-def run_subagent(parent, name, task, config, env, *, call_id=None, parent_messages=None) -> AgentResult:
-    sub, graph, start, child, thread_id = _setup(parent, name, task, config, env, call_id, parent_messages)
+def run_subagent(
+    parent, name, task, config, env, *, call_id=None, parent_messages=None, count_delegation: bool = True
+) -> AgentResult:
+    sub, graph, start, child, thread_id = _setup(
+        parent, name, task, config, env, call_id, parent_messages, count_delegation=count_delegation
+    )
     return from_state(sub, drive(graph, start, child), thread_id)
 
 
-async def arun_subagent(parent, name, task, config, env, *, call_id=None, parent_messages=None) -> AgentResult:
+async def arun_subagent(
+    parent, name, task, config, env, *, call_id=None, parent_messages=None, count_delegation: bool = True
+) -> AgentResult:
     from asgiref.sync import sync_to_async
 
     sub, graph, start, child, thread_id = await sync_to_async(_setup, thread_sensitive=True)(
-        parent, name, task, config, env, call_id, parent_messages
+        parent, name, task, config, env, call_id, parent_messages, count_delegation=count_delegation
     )
     return from_state(sub, await adrive(graph, start, child), thread_id)
 

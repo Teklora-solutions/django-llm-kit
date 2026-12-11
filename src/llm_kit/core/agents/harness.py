@@ -68,6 +68,7 @@ logger = logging.getLogger("llm_kit.agents")
 class AgentState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     output: Any  # the final answer in the agent's ``output`` shape (JSON), if it has one
+    output_schema: str  # dotted path of a code agent's Pydantic return, so state stays JSON
     stopped: str  # "" while working or done; max_steps | timeout | budget | paused
     loaded_tools: Annotated[list[str], union]  # with defer_tools: the tools found so far
 
@@ -496,8 +497,47 @@ def _build_model(spec: AgentSpec, get_env) -> StateGraph:
 _SHAPE = "Put your final answer above into the required structure. Use only what you found."
 
 
-def _structured_messages(step: Step, state) -> list:
-    return [SystemMessage(step.prompt), *window(step.spec, state["messages"]), HumanMessage(_SHAPE)]
+def _schema_hint(schema: type[BaseModel]) -> str:
+    """A short JSON shape for a model that has to write the answer itself.
+
+    Native structured output puts the schema in the tool definition, so this is only used
+    when the model can't do that and ``parse_as()`` reads JSON out of its reply instead.
+    """
+    spec = schema.model_json_schema()
+    defs = spec.get("$defs") or {}
+
+    def label(meta: dict) -> str:
+        if "$ref" in meta:
+            name = str(meta["$ref"]).rsplit("/", 1)[-1]
+            return label(defs.get(name, {}))
+        if "anyOf" in meta:
+            kinds = [label(m) for m in meta["anyOf"] if m.get("type") != "null"]
+            return " or ".join(dict.fromkeys(kinds)) or "value"
+        kind = meta.get("type")
+        if kind == "array":
+            return f"array of {label(meta.get('items') or {})}"
+        if kind == "object":
+            return "object"
+        if kind in ("integer", "number", "string", "boolean"):
+            return kind
+        return "value"
+
+    fields = []
+    for name, meta in list((spec.get("properties") or {}).items())[:24]:
+        tag = label(meta)
+        if name in (spec.get("required") or []):
+            tag += ", required"
+        fields.append(f"'{name}' ({tag})")
+    if not fields:
+        return "Return a JSON object."
+    if len(spec.get("properties") or {}) > 24:
+        fields.append("…")
+    return f"Return a JSON object with these fields: {', '.join(fields)}."
+
+
+def _structured_messages(step: Step, state, *, schema_hint: str = "") -> list:
+    shape = f"{_SHAPE}\n{schema_hint}" if schema_hint else _SHAPE
+    return [SystemMessage(step.prompt), *window(step.spec, state["messages"]), HumanMessage(shape)]
 
 
 def _structured_answer(llm, step: Step, state, config) -> Any:
@@ -505,8 +545,9 @@ def _structured_answer(llm, step: Step, state, config) -> Any:
     from llm_kit.core.touchpoints.touchpoint import _parsed, _structured, _text
 
     schema = step.spec.output
-    messages = _structured_messages(step, state)
     structured = _structured(llm, schema)
+    hint = "" if structured is not None else _schema_hint(schema)
+    messages = _structured_messages(step, state, schema_hint=hint)
     if structured is not None:
         value = _parsed(structured.invoke(messages, step.run_config(config)), schema)
     else:
@@ -519,8 +560,9 @@ async def _astructured_answer(llm, step: Step, state, config) -> Any:
     from llm_kit.core.touchpoints.touchpoint import _parsed, _structured, _text
 
     schema = step.spec.output
-    messages = _structured_messages(step, state)
     structured = _structured(llm, schema)
+    hint = "" if structured is not None else _schema_hint(schema)
+    messages = _structured_messages(step, state, schema_hint=hint)
     if structured is not None:
         value = _parsed(await structured.ainvoke(messages, step.run_config(config)), schema)
     else:
@@ -549,11 +591,19 @@ class AgentContext:
         return ((self.config or {}).get("configurable") or {}).get("thread_id") or ""
 
     def run(self, name: str, task: str) -> AgentResult:
-        """Run one of this agent's subagents. Raises ``Refused`` when limits don't allow it."""
-        return run_subagent(self.agent, name, task, self.config, self.env, parent_messages=self.messages)
+        """Run one of this agent's subagents. Raises ``Refused`` when limits don't allow it.
+
+        Calling this from Python doesn't use up a hand-off: the model didn't choose it.
+        Depth, timeout, pause and budget limits still apply.
+        """
+        return run_subagent(
+            self.agent, name, task, self.config, self.env, parent_messages=self.messages, count_delegation=False
+        )
 
     async def arun(self, name: str, task: str) -> AgentResult:
-        return await arun_subagent(self.agent, name, task, self.config, self.env, parent_messages=self.messages)
+        return await arun_subagent(
+            self.agent, name, task, self.config, self.env, parent_messages=self.messages, count_delegation=False
+        )
 
 
 def _task(state) -> str:
@@ -563,15 +613,35 @@ def _task(state) -> str:
     return message_text(human[-1]) if human else ""
 
 
+def _schema_path(value: BaseModel) -> str:
+    """Where ``from_state`` can import this model's class from (checkpoints keep JSON only)."""
+    return f"{type(value).__module__}.{type(value).__qualname__}"
+
+
 def _code_update(result: Any) -> dict:
     if isinstance(result, AgentResult):
         result = result.output if result.output is not None else result.text
     if isinstance(result, BaseModel):
         output = result.model_dump(mode="json")
-        return {"messages": [AIMessage(content=json.dumps(output))], "output": output, "stopped": ""}
+        return {
+            "messages": [AIMessage(content=json.dumps(output))],
+            "output": output,
+            "output_schema": _schema_path(result),
+            "stopped": "",
+        }
     if isinstance(result, dict):
-        return {"messages": [AIMessage(content=json.dumps(result, default=str))], "output": result, "stopped": ""}
-    return {"messages": [AIMessage(content="" if result is None else str(result))], "output": None, "stopped": ""}
+        return {
+            "messages": [AIMessage(content=json.dumps(result, default=str))],
+            "output": result,
+            "output_schema": "",
+            "stopped": "",
+        }
+    return {
+        "messages": [AIMessage(content="" if result is None else str(result))],
+        "output": None,
+        "output_schema": "",
+        "stopped": "",
+    }
 
 
 def _build_code(spec: AgentSpec, get_env) -> StateGraph:

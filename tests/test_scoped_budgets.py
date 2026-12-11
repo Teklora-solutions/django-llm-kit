@@ -125,7 +125,8 @@ def test_an_agent_over_its_tenants_budget_stops(world):
     spent("1", tenant=str(world["acme"].pk))
     SCRIPTS["ollama/script-assistant"] = ["never"]
     result = agents.run("tests.assistant", "x", user=world["carol"])
-    assert result.stopped == "budget" and "workspace budget" in result.text
+    assert result.stopped == "budget" and result.text == ""
+    assert "workspace budget" in str(result.messages[-1].content)  # the note stays in the thread (#67)
 
 
 def test_the_budgets_api(world):

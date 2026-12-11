@@ -38,7 +38,8 @@ def test_a_request_stops_when_its_budget_is_spent(world, scripts, priced):
     scripts[R] = [call("Report", {"answer": "open"})]
     result = agents.run("tests.assistant", "check A-1", user=world["alice"], budget="0.0001")
     assert result.stopped == "budget"
-    assert "budget of $0.0001" in result.text
+    # The stop note is in the thread for the model, not in .text for the user (#67).
+    assert result.text == "" and "budget of $0.0001" in str(result.messages[-1].content)
     assert [s["ref"] for s in SEEN] == [A]  # neither the subagent nor a second step called a model
     assert result.messages[1].content == "Not run: the agent stopped."  # its pending hand-off too
 
@@ -194,7 +195,8 @@ def test_calls_priced_in_this_process_count_until_the_next_read(monkeypatch):
 
 def test_an_agent_whose_touchpoint_is_over_budget_stops(world, scripts, tracker, temp_touchpoint_budget):
     result = agents.run("tests.assistant", "x", user=world["alice"])
-    assert result.stopped == "budget" and "touchpoint budget" in result.text
+    assert result.stopped == "budget" and result.text == ""
+    assert "touchpoint budget" in str(result.messages[-1].content)  # the note stays in the thread (#67)
     assert scripts[A] == ["never called"]
 
 
