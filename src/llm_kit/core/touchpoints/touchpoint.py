@@ -84,6 +84,7 @@ class Touchpoint:
     model_params: dict[str, dict[str, Any]] = field(default_factory=dict)
     media_backend: Any = None  # media calls' backend; None = LLM_KIT["MEDIA_BACKEND"]
     fallback_on_refusal: bool = False  # a media call refused under a content policy tries the next model
+    prompt_caching: bool | None = None  # mark stable prefix for provider prompt caching; None = config
 
     def __post_init__(self) -> None:
         bad = [k for k in self.requires if k not in REQUIREMENT_KEYS]
@@ -899,6 +900,7 @@ def touchpoint(
     model_params: dict[str, dict[str, Any]] | None = None,
     media_backend: Any = None,
     fallback_on_refusal: bool = False,
+    prompt_caching: bool | None = None,
 ) -> Touchpoint:
     """Declare and register a touchpoint. Re-declaring the same name replaces it (module reloads).
 
@@ -919,7 +921,13 @@ def touchpoint(
     ``params``: a voice, size or aspect ratio another provider doesn't have. ``media_backend``
     makes this touchpoint's media (``image()``, ``video()``, ``speak()``...; default
     ``LLM_KIT["MEDIA_BACKEND"]``). ``fallback_on_refusal=True`` lets a media call that a provider
-    refused under its content policy try the next model (off by default)."""
+    refused under its content policy try the next model (off by default).
+
+    ``prompt_caching=True`` marks the last block of the system message (or first message) with
+    Anthropic-style ``cache_control`` for candidates whose provider needs explicit marking
+    (Anthropic/Bedrock-shaped refs the catalogue doesn't say can't cache); OpenAI/Gemini cache
+    repeated prefixes automatically and are left alone. Cache reads/writes are recorded and
+    priced from the catalogue either way. Default: ``LLM_KIT["PROMPT_CACHING"]`` (off)."""
     tp = Touchpoint(
         name=name,
         default=default,
@@ -938,6 +946,7 @@ def touchpoint(
         model_params={k: dict(v or {}) for k, v in (model_params or {}).items()},
         media_backend=media_backend,
         fallback_on_refusal=fallback_on_refusal,
+        prompt_caching=prompt_caching,
     )
     with _lock:
         _registry[name] = tp

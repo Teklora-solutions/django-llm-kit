@@ -112,6 +112,7 @@ Some keys only mean something to the Django app (its endpoints, admin, database 
 | `OBSERVABILITY` | `True` | record calls, runs and tool calls |
 | `RECORD_SINKS` | `["database", "log"]` (without Django: `["log"]`) | `database`, `log`, `otel`, or dotted paths to sink classes |
 | `CAPTURE_CONTENT` | `False` | store prompts and responses (per touchpoint: `capture=`) |
+| `PROMPT_CACHING` | `False` | mark stable prompt prefixes for provider prompt caching where explicit marking is needed (per touchpoint: `prompt_caching=`) |
 | `CONTENT_RETENTION_DAYS` | `7` | captured content kept this long by `llm_kit_prune` |
 | `CALL_RETENTION_DAYS` | `90` | calls, runs and tool calls kept this long by `llm_kit_prune` |
 | `CIRCUIT_BREAKER` | `{}` | overrides of `{"failures": 5, "window": 60, "cooldown": 60, "quota_cooldown": 900}` |

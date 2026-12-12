@@ -54,6 +54,9 @@ DEFAULTS: dict[str, Any] = {
     "RECORD_SINKS": None,
     # Store prompts/responses (off: only hashes). Per touchpoint: touchpoint(..., capture=True).
     "CAPTURE_CONTENT": False,
+    # Mark stable prompt prefixes for provider prompt caching (Anthropic/Bedrock cache_control;
+    # OpenAI/Gemini cache automatically and are left alone). Per touchpoint: prompt_caching=True.
+    "PROMPT_CACHING": False,
     # Days to keep captured content and call rows (used by llm_kit_prune).
     "CONTENT_RETENTION_DAYS": 7,
     "CALL_RETENTION_DAYS": 90,

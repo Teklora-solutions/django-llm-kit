@@ -157,6 +157,16 @@ assistant.model(config=config, adapt_input=other_fn)   # for one call; adapt_inp
 - If it raises, that model is skipped like one that failed, and the next fallback is tried. The error is kept in `AllModelsFailed`, or raised as it is when there was no other model.
 - Recording sees what each model was actually sent. The prompt is stored only when [content capture](#recording-content) is on.
 
+## Prompt caching
+
+Providers bill cached prompt prefixes far below the input rate, but some (Anthropic, Bedrock) only cache what a request explicitly marks, while others (OpenAI, Gemini) cache repeated prefixes automatically. llm-kit records and prices cache reads/writes either way (from the catalogue's `price_cache_read`/`price_cache_write`); `prompt_caching=True` on a touchpoint — or `PROMPT_CACHING` in settings — adds our part:
+
+```python
+assistant = touchpoint("support.assistant", default="anthropic/claude-sonnet-5-5", prompt_caching=True)
+```
+
+For each candidate that needs explicit marking (an Anthropic/Bedrock-shaped ref the catalogue doesn't say can't prompt-cache), the last block of the system message — or of the first message when there is none — is sent with `cache_control: {"type": "ephemeral"}`. It runs after your `adapt_input`, per candidate, doesn't mutate your messages, and leaves blocks you already marked alone. Automatic providers are sent no mark. A cache write costs a little more than plain input, so this pays when the same system prompt/template repeats within the provider's cache TTL (minutes) — keep that prefix stable across calls.
+
 ## Embeddings
 
 A touchpoint can embed as well as chat. Embedding calls go through the same resolution, overrides, API keys, fallbacks, retry waits and circuit breaker, and are recorded as calls with `kind="embedding"`:
