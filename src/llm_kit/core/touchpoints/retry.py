@@ -27,6 +27,9 @@ RETRY_KEY = "__llm_kit_retry"  # configurable key set by agents.run(retry=); cli
 # per-minute window. Overloaded (503/529) errors usually clear faster.
 DEFAULT_PAUSE = 20.0
 OVERLOADED_PAUSE = 5.0
+# A provider that returned no generations (e.g. Gemini with no candidates) is often an
+# intermittent blip; one short pause is enough before trying the same model again.
+EMPTY_RESPONSE_PAUSE = 1.0
 
 _DELAY_PATTERNS = (
     re.compile(r"retry[_-]?delay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)\s*s", re.I),  # Gemini: "retryDelay": "52s"
@@ -118,6 +121,8 @@ def retry_after(exc: BaseException) -> float | None:
     if kind == "overloaded":
         stated = stated_delay(exc)
         return stated if stated is not None else OVERLOADED_PAUSE
+    if kind == "empty_response":
+        return EMPTY_RESPONSE_PAUSE
     return None
 
 

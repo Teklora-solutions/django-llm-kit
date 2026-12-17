@@ -52,6 +52,12 @@ class AllModelsFailed(LLMKitError):
         return self.errors[-1][1]
 
 
+class EmptyResponse(LLMKitError):
+    """A model returned a response with no generations (for example Gemini with no
+    candidates). It is retried per the touchpoint ``RetryPolicy``, then the next fallback
+    is tried; with one model it is raised as this typed error."""
+
+
 class BudgetExceeded(LLMKitError):
     """A user's or tenant's spend for today is over ``LLM_KIT["DAILY_BUDGETS"]``: the request
     is refused before it starts. (A request over its own ``AGENT_BUDGET`` isn't an error: its

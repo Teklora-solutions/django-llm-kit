@@ -59,6 +59,7 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ### Fixed
 
+- A model response with no generations (for example Gemini with no candidates) is retried per the touchpoint `RetryPolicy` and falls back to the next model instead of crashing with a bare `IndexError`; with one model it raises `llm_kit.EmptyResponse` ([#69](https://github.com/Teklora-solutions/django-llm-kit/issues/69)).
 - The bundled `llm_kit` migrations include the `CatalogueModel.kind` help-text change from 0024, so `makemigrations --check` is clean on a fresh project ([#72](https://github.com/Teklora-solutions/django-llm-kit/issues/72)).
 - Structured answers tell the model the schema's field names and types when its backend has no native structured output, so the JSON the fallback parses has the right shape ([#61](https://github.com/Teklora-solutions/django-llm-kit/issues/61)).
 - A code agent's `ctx.run()`/`ctx.arun()` no longer uses up a hand-off from `AGENT_MAX_DELEGATIONS`: it is chosen in Python, not by the model. The `delegate` tool and background starts still do, and depth, pause, time and budget limits still apply ([#60](https://github.com/Teklora-solutions/django-llm-kit/issues/60)).

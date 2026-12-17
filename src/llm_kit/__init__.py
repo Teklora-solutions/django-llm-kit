@@ -15,6 +15,7 @@ __version__ = "0.3.0"
 __all__ = [
     "AllModelsFailed",
     "ClientChoice",
+    "EmptyResponse",
     "DjangoSaver",
     "KeyPolicy",
     "Param",
@@ -40,10 +41,10 @@ def __getattr__(name):
         from llm_kit.core import scoped
 
         return getattr(scoped, name)
-    if name == "AllModelsFailed":
-        from llm_kit.core.errors import AllModelsFailed
+    if name in ("AllModelsFailed", "EmptyResponse"):
+        from llm_kit.core import errors
 
-        return AllModelsFailed
+        return getattr(errors, name)
     if name == "agent":
         from llm_kit.core.agents import agent
 

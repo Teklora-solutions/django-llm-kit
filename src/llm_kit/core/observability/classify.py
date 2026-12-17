@@ -15,6 +15,7 @@ ERROR_CLASSES = (
     "auth",
     "overloaded",  # provider-side 5xx / 529
     "content_filter",
+    "empty_response",  # the model answered with no generations; try again
     "context_length",
     "bad_request",
     "connection",
@@ -22,7 +23,7 @@ ERROR_CLASSES = (
     "other",
 )
 
-RETRYABLE = frozenset({"rate_limit", "timeout", "overloaded", "connection"})
+RETRYABLE = frozenset({"rate_limit", "timeout", "overloaded", "connection", "empty_response"})
 
 # Resets with the calendar: waiting won't help today. Checked first, because Gemini reports
 # daily and per-minute limits with the same 429 and the same "exceeded your current quota".
@@ -78,6 +79,8 @@ def classify_error(exc: BaseException) -> str:
     errors = getattr(exc, "errors", None)
     if type(exc).__name__ == "AllModelsFailed" and errors:
         return classify_error(errors[0][1])
+    if type(exc).__name__ == "EmptyResponse":
+        return "empty_response"
     name = type(exc).__name__.lower()
     message = str(exc)
     text = f"{name} {message}".lower()

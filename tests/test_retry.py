@@ -5,9 +5,10 @@ import asyncio
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatResult
 
 from llm_kit.core import config as settings
-from llm_kit.core.errors import AllModelsFailed
+from llm_kit.core.errors import AllModelsFailed, EmptyResponse
 from llm_kit.core.observability.classify import classify_error, is_retryable
 from llm_kit.core.touchpoints import RetryPolicy, backends, retry_after, touchpoint
 from llm_kit.core.touchpoints.backends import TouchpointChatModel
@@ -31,6 +32,8 @@ GEMINI_DAY = (
 
 # ref -> errors to raise before answering (popped one per call)
 FAILURES: dict[str, list[BaseException]] = {}
+# ref -> number of empty-generations responses to return before answering normally
+EMPTY: dict[str, int] = {}
 CALLS: list[str] = []
 
 
@@ -39,6 +42,9 @@ class Scripted(GenericFakeChatModel):
 
     def _generate(self, messages, stop=None, run_manager=None, **kw):
         CALLS.append(self.ref)
+        if EMPTY.get(self.ref, 0) > 0:
+            EMPTY[self.ref] -= 1
+            return ChatResult(generations=[])
         queue = FAILURES.get(self.ref) or []
         if queue:
             raise queue.pop(0)
@@ -67,6 +73,7 @@ SLEPT: list[float] = []
 @pytest.fixture(autouse=True)
 def _reset(monkeypatch):
     FAILURES.clear()
+    EMPTY.clear()
     CALLS.clear()
     SLEPT.clear()
 
@@ -185,6 +192,49 @@ def test_every_model_failing_lists_each_error():
     assert "anthropic/claude-sonnet-5-5: RateLimitError" in str(failed) and "provider down" in str(failed)
     assert classify_error(failed) == "quota_exhausted"  # the primary model's reason
     assert SLEPT == []
+
+
+def test_empty_generations_is_retried_then_succeeds():
+    EMPTY["anthropic/claude-sonnet-5-5"] = 1
+    reply = tp().model(env=FakeEnv()).invoke("hi")
+    assert reply.content == "anthropic/claude-sonnet-5-5: hi"
+    assert CALLS == ["anthropic/claude-sonnet-5-5"] * 2 and SLEPT == [1.0]
+
+
+def test_empty_generations_falls_back_at_once_when_retry_is_never():
+    EMPTY["anthropic/claude-sonnet-5-5"] = 1
+    reply = tp(retry="never").model(env=FakeEnv()).invoke("hi")
+    assert reply.content == "gemini/gemini-3.8-flash: hi"
+    assert CALLS == ["anthropic/claude-sonnet-5-5", "gemini/gemini-3.8-flash"] and SLEPT == []
+
+
+def test_empty_generations_raises_typed_error_for_single_candidate():
+    EMPTY["anthropic/claude-sonnet-5-5"] = 1
+    llm = tp(fallbacks=[], retry="never").model(env=FakeEnv())
+    with pytest.raises(EmptyResponse) as info:
+        llm.invoke("hi")
+    assert isinstance(info.value.__cause__, IndexError)
+
+
+def test_empty_generations_is_classified_and_retryable():
+    exc = EmptyResponse("The model returned no generations.")
+    assert classify_error(exc) == "empty_response" and is_retryable(exc)
+
+
+def test_empty_generations_is_retried_in_async_and_counts_as_attempts():
+    EMPTY["anthropic/claude-sonnet-5-5"] = 1
+    llm = tp().model(env=FakeEnv())
+    reply = asyncio.run(llm.ainvoke("hi"))
+    assert reply.content == "anthropic/claude-sonnet-5-5: hi"
+    assert CALLS == ["anthropic/claude-sonnet-5-5"] * 2 and SLEPT == [1.0]
+
+
+def test_other_index_errors_are_not_treated_as_empty_responses():
+    FAILURES["anthropic/claude-sonnet-5-5"] = [IndexError("unrelated bug")]
+    llm = tp(fallbacks=[], retry="never").model(env=FakeEnv())
+    with pytest.raises(IndexError) as info:
+        llm.invoke("hi")
+    assert not isinstance(info.value, EmptyResponse)
 
 
 def test_async_and_streaming_wait_then_fall_back():

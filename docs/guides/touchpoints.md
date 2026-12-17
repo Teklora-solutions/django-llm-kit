@@ -38,10 +38,11 @@ Called inside a running agent (from a tool or a code agent) without a `config`, 
 
 ## Rate limits and fallbacks
 
-Each candidate is tried in turn. A refusal that clears on its own (a rate limit, or a provider that's overloaded) is **waited out on the same model**, if the wait is short enough; anything else moves to the next fallback at once.
+Each candidate is tried in turn. A refusal that clears on its own (a rate limit, a provider that's overloaded, or a response with no generations) is **waited out on the same model**, if the wait is short enough; anything else moves to the next fallback at once.
 
 - The wait is the one the provider asked for: a `Retry-After` header, a `retry_after` attribute, or the error text (`"retryDelay": "4s"`, `try again in 250ms`). A rate limit that doesn't say waits 20 s; an overloaded provider, 5 s.
 - A **daily quota** is never waited out. Gemini reports per-minute and per-day limits with the same 429; llm-kit reads the quota id to tell them apart.
+- A model that returns **no generations** (for example Gemini with no candidates) is waited 1 s and tried again; after the policy's attempts it moves to the next fallback, and with one model it raises `llm_kit.EmptyResponse`.
 - How long to wait depends on who is waiting, so it's a `RetryPolicy(attempts, max_wait)`: up to `attempts` waits per model, none longer than `max_wait` seconds.
 
 ```python

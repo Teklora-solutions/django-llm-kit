@@ -22,7 +22,7 @@ Every call through a touchpoint, and every graph or agent run started through ll
 
 Errors are classified the same way for every provider and client library:
 
-`rate_limit`, `quota_exhausted`, `timeout`, `auth`, `overloaded`, `context_length`, `content_filter`, `bad_request`, `connection`.
+`rate_limit`, `quota_exhausted`, `timeout`, `auth`, `overloaded`, `context_length`, `content_filter`, `empty_response`, `bad_request`, `connection`.
 
 `rate_limit` and `quota_exhausted` are kept apart because they need different handling: one passes in seconds, the other needs a person. Use the classifier in your own code too:
 

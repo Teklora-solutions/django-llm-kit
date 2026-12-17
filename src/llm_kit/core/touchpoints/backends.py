@@ -38,7 +38,7 @@ from langchain_core.runnables.config import (
 from langchain_core.runnables.utils import coro_with_context
 
 from llm_kit.core import config
-from llm_kit.core.errors import AllModelsFailed, ConfigError, NoKey
+from llm_kit.core.errors import AllModelsFailed, ConfigError, EmptyResponse, NoKey
 from llm_kit.core.graphs import import_target
 from llm_kit.core.touchpoints.env import KEYLESS_PROVIDERS, ResolutionEnv, provider_of
 from llm_kit.core.touchpoints.resolve import Resolution
@@ -62,6 +62,20 @@ LANGCHAIN_PROVIDERS = {
 }
 
 
+def _is_empty_generations(exc: IndexError) -> bool:
+    """True when ``exc`` is LangChain's ``generations[0][0]`` IndexError, raised when a
+    model returned a ChatResult with no generations (for example Gemini with no candidates)."""
+    if str(exc) != "list index out of range":
+        return False
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is None:
+        return False
+    filename = tb.tb_frame.f_code.co_filename.replace("\\", "/")
+    return filename.endswith("langchain_core/language_models/chat_models.py")
+
+
 class TouchpointModel(RunnableBinding):
     """A factory's chat model with the touchpoint's metadata, tags and recording handler added as
     call config. The model itself is never changed, so a factory may build a model once and
@@ -78,6 +92,22 @@ class TouchpointModel(RunnableBinding):
 
     def _rebind(self, runnable: Runnable) -> TouchpointModel:
         return TouchpointModel(bound=runnable, config=self.config, kwargs={})
+
+    def invoke(self, input: Any, config: RunnableConfig | None = None, **kwargs: Any) -> Any:
+        try:
+            return super().invoke(input, config, **kwargs)
+        except IndexError as e:
+            if _is_empty_generations(e):
+                raise EmptyResponse("The model returned no generations.") from e
+            raise
+
+    async def ainvoke(self, input: Any, config: RunnableConfig | None = None, **kwargs: Any) -> Any:
+        try:
+            return await super().ainvoke(input, config, **kwargs)
+        except IndexError as e:
+            if _is_empty_generations(e):
+                raise EmptyResponse("The model returned no generations.") from e
+            raise
 
     def _merge_configs(self, *configs: RunnableConfig | None) -> RunnableConfig:
         config = super()._merge_configs(*configs)
