@@ -84,7 +84,7 @@ class Touchpoint:
     model_params: dict[str, dict[str, Any]] = field(default_factory=dict)
     media_backend: Any = None  # media calls' backend; None = LLM_KIT["MEDIA_BACKEND"]
     fallback_on_refusal: bool = False  # a media call refused under a content policy tries the next model
-    prompt_caching: bool | None = None  # mark stable prefix for provider prompt caching; None = config
+    prompt_caching: bool | str | None = None  # mark stable prefix for provider prompt caching; None = config
 
     def __post_init__(self) -> None:
         bad = [k for k in self.requires if k not in REQUIREMENT_KEYS]
@@ -94,6 +94,10 @@ class Touchpoint:
             )
         if isinstance(self.fallbacks, str):
             object.__setattr__(self, "fallbacks", (self.fallbacks,))
+        if self.prompt_caching not in (None, True, False, "force"):
+            raise ConfigError(
+                f"Touchpoint {self.name!r}: prompt_caching must be True, False or 'force', not {self.prompt_caching!r}."
+            )
         object.__setattr__(self, "retry", RetryPolicy.coerce(self.retry))
 
     def params_for(self, ref: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -900,7 +904,7 @@ def touchpoint(
     model_params: dict[str, dict[str, Any]] | None = None,
     media_backend: Any = None,
     fallback_on_refusal: bool = False,
-    prompt_caching: bool | None = None,
+    prompt_caching: bool | str | None = None,
 ) -> Touchpoint:
     """Declare and register a touchpoint. Re-declaring the same name replaces it (module reloads).
 
@@ -926,8 +930,10 @@ def touchpoint(
     ``prompt_caching=True`` marks the last block of the system message (or first message) with
     Anthropic-style ``cache_control`` for candidates whose provider needs explicit marking
     (Anthropic/Bedrock-shaped refs the catalogue doesn't say can't cache); OpenAI/Gemini cache
-    repeated prefixes automatically and are left alone. Cache reads/writes are recorded and
-    priced from the catalogue either way. Default: ``LLM_KIT["PROMPT_CACHING"]`` (off)."""
+    repeated prefixes automatically and are left alone. ``prompt_caching="force"`` marks every
+    candidate, including automatic providers and models the catalogue says can't cache. Cache
+    reads/writes are recorded and priced from the catalogue either way. Default:
+    ``LLM_KIT["PROMPT_CACHING"]`` (off)."""
     tp = Touchpoint(
         name=name,
         default=default,

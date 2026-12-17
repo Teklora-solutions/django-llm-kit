@@ -90,6 +90,9 @@ def test_needs_explicit_marking_gates_on_catalogue_and_provider_shape():
     # Automatic providers cache repeated prefixes themselves; a foreign mark could error there.
     assert not needs_explicit_marking("openai/gpt-5.5", ModelInfo("openai/gpt-5.5", {**CHAT, "prompt_caching": True}))
     assert not needs_explicit_marking("gemini/gemini-3.8-flash", caching)
+    # force bypasses the provider-shape check and the catalogue.
+    assert needs_explicit_marking("gemini/gemini-3.8-flash", None, force=True)
+    assert needs_explicit_marking("openai/gpt-5.5", cannot, force=True)
 
 
 # ------------------------------------------------------------------ through a touchpoint
@@ -108,7 +111,7 @@ def test_enabled_touchpoint_marks_for_anthropic_only():
     )
     t = tp(prompt_caching=True, fallbacks=["gemini/gemini-3.8-flash"])
     t.model(env=env, retry="never").invoke([SystemMessage(content="sys"), HumanMessage(content="hi")])
-    (ref, messages), = SEEN
+    ((ref, messages),) = SEEN
     assert ref.startswith("anthropic/")
     assert blocks(messages[0])[0]["cache_control"] == CACHE_CONTROL
 
@@ -145,6 +148,34 @@ def test_catalogue_saying_no_caching_wins():
     env = env_with(**{"anthropic/claude-sonnet-5-5": {"prompt_caching": False}})
     tp(prompt_caching=True).model(env=env, retry="never").invoke([SystemMessage(content="sys")])
     assert SEEN[-1][1][0].content == "sys"
+
+
+def test_force_marks_automatic_providers_and_overrides_catalogue_false():
+    env = env_with(**{"gemini/gemini-3.8-flash": {"prompt_caching": False}})
+    t = tp(default="gemini/gemini-3.8-flash", prompt_caching="force")
+    t.model(env=env, retry="never").invoke([SystemMessage(content="sys")])
+    assert blocks(SEEN[-1][1][0])[0]["cache_control"] == CACHE_CONTROL
+
+
+def test_force_from_config_and_invalid_value(monkeypatch):
+    from llm_kit.core import config
+
+    env = env_with(**{"gemini/gemini-3.8-flash": {"prompt_caching": True}})
+    msgs = [SystemMessage(content="sys")]
+    real = config.get
+    monkeypatch.setattr(config, "get", lambda key: "force" if key == "PROMPT_CACHING" else real(key))
+    tp(default="gemini/gemini-3.8-flash").model(env=env, retry="never").invoke(msgs)
+    assert blocks(SEEN[-1][1][0])[0]["cache_control"] == CACHE_CONTROL
+
+    tp(prompt_caching=False).model(env=env, retry="never").invoke(msgs)  # touchpoint wins over config
+    assert SEEN[-1][1][0].content == "sys"
+
+    import pytest
+
+    from llm_kit.core.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="prompt_caching"):
+        tp(prompt_caching="yes")
 
 
 def test_composes_after_a_user_adapt_input_sync_and_async():

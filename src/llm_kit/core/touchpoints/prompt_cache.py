@@ -6,6 +6,9 @@ only cache what a request marks with ``cache_control``. When a touchpoint enable
 explicit marking gets the last block of its system message — or of its first message when
 there is no system message — marked ``{"cache_control": {"type": "ephemeral"}}``. A user
 ``adapt_input`` still runs first; marking applies to what it returns, per candidate.
+``prompt_caching="force"`` marks every candidate, including automatic providers and models
+the catalogue says cannot prompt-cache (for providers such as Gemini where explicit marking
+works better than implicit caching).
 
 Marking copies rather than mutating: the caller's messages (reused on a retry, or for the
 next candidate) are left as they were. A block the caller already marked is left alone.
@@ -25,14 +28,17 @@ CACHE_CONTROL = {"type": "ephemeral"}
 CACHE_CONTROL_KEY = "cache_control"
 
 
-def needs_explicit_marking(ref: str, info: Any) -> bool:
+def needs_explicit_marking(ref: str, info: Any, force: bool = False) -> bool:
     """Whether ``ref`` needs a cache_control mark (vs caching on its own).
 
     Anthropic-shaped refs (``anthropic/…``, ``bedrock/anthropic.…``, ``vertex_ai/claude-…``,
     ``openrouter/anthropic/…``) unless the catalogue says the model cannot prompt-cache.
     Automatic providers (OpenAI, Gemini) are left alone: a mark they don't expect could
-    error, and they cache repeated prefixes without one.
+    error, and they cache repeated prefixes without one. ``force=True`` marks any candidate,
+    bypassing both the provider-shape check and the catalogue.
     """
+    if force:
+        return True
     values = getattr(info, "values", None) or {}
     if values.get("prompt_caching") is False:
         return False
@@ -60,7 +66,6 @@ def _marked(content: Any) -> Any:
                 return blocks
         return None  # every block already marked (or none markable)
     return None
-
 
 
 def _with_content(message: Any, content: Any) -> Any:
@@ -106,15 +111,18 @@ def mark(messages: Any) -> Any:
     return [*messages[:target], _with_content(message, marked), *messages[target + 1 :]]
 
 
-def adapt_for_caching(user_adapt: Any) -> Any:
+def adapt_for_caching(user_adapt: Any, force: bool = False) -> Any:
     """``fn(input, ref, info)``: the user's adapter (if any), then the mark when wanted."""
+
+    def wants(ref: str, info: Any) -> bool:
+        return force or needs_explicit_marking(ref, info)
 
     def adapt(input: Any, ref: str, info: Any) -> Any:
         if user_adapt is None:
-            return mark(input) if needs_explicit_marking(ref, info) else input
+            return mark(input) if wants(ref, info) else input
 
         async def _finish(adapted: Any) -> Any:
-            return mark(adapted) if needs_explicit_marking(ref, info) else adapted
+            return mark(adapted) if wants(ref, info) else adapted
 
         out = user_adapt(input, ref, info)
         if inspect.isawaitable(out):
@@ -123,6 +131,6 @@ def adapt_for_caching(user_adapt: Any) -> Any:
                 return await _finish(await out)
 
             return _awaited()
-        return mark(out) if needs_explicit_marking(ref, info) else out
+        return mark(out) if wants(ref, info) else out
 
     return adapt

@@ -165,7 +165,7 @@ Providers bill cached prompt prefixes far below the input rate, but some (Anthro
 assistant = touchpoint("support.assistant", default="anthropic/claude-sonnet-5-5", prompt_caching=True)
 ```
 
-For each candidate that needs explicit marking (an Anthropic/Bedrock-shaped ref the catalogue doesn't say can't prompt-cache), the last block of the system message — or of the first message when there is none — is sent with `cache_control: {"type": "ephemeral"}`. It runs after your `adapt_input`, per candidate, doesn't mutate your messages, and leaves blocks you already marked alone. Automatic providers are sent no mark. A cache write costs a little more than plain input, so this pays when the same system prompt/template repeats within the provider's cache TTL (minutes) — keep that prefix stable across calls.
+For each candidate that needs explicit marking (an Anthropic/Bedrock-shaped ref the catalogue doesn't say can't prompt-cache), the last block of the system message — or of the first message when there is none — is sent with `cache_control: {"type": "ephemeral"}`. It runs after your `adapt_input`, per candidate, doesn't mutate your messages, and leaves blocks you already marked alone. Automatic providers are sent no mark by default; use `prompt_caching="force"` (or `PROMPT_CACHING="force"`) to send the mark to every candidate too, including Gemini and OpenAI models and models the catalogue says can't prompt-cache — useful when a provider's explicit cache control works better than implicit caching (Gemini 3 previews, for example). A cache write costs a little more than plain input, so this pays when the same system prompt/template repeats within the provider's cache TTL (minutes) — keep that prefix stable across calls.
 
 ## Embeddings
 

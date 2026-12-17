@@ -561,11 +561,12 @@ def build_for(
     caching = tp.prompt_caching if getattr(tp, "prompt_caching", None) is not None else config.get("PROMPT_CACHING")
     if caching:
         # Our part of provider prompt caching: mark the stable prefix for candidates that need
-        # explicit cache_control (Anthropic/Bedrock shapes); automatic providers are untouched.
-        # Runs after any user adapt_input, per candidate (see core.touchpoints.prompt_cache).
+        # explicit cache_control (Anthropic/Bedrock shapes); automatic providers are untouched
+        # unless ``prompt_caching="force"``. Runs after any user adapt_input, per candidate
+        # (see core.touchpoints.prompt_cache).
         from llm_kit.core.touchpoints.prompt_cache import adapt_for_caching
 
-        adapt = adapt_for_caching(adapt)
+        adapt = adapt_for_caching(adapt, force=caching == "force")
     models, refs, owners, infos = [], [], [], []
     for index, ref in enumerate(resolution.candidates):
         for owner, keys in key_sets(env, ref, tp):  # one attempt per owner (BYOK: theirs, then yours)
